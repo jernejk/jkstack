@@ -1,0 +1,23 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run smoke tests and repo checks
+        run: |
+          python3 tests/smoke.py
+          for f in tests/check_*.py; do
+            [ -e "$f" ] || continue
+            python3 "$f"
+          done

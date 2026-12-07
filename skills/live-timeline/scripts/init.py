@@ -15,11 +15,12 @@ import os
 import re
 import shutil
 import sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import clock
+
 SKILL = Path(__file__).resolve().parent.parent
-SCRIPTS = ["validate.py", "patch.py", "collect.py", "ingest.py", "digest.py", "brief.py", "recent.py", "snap.py"]
+SCRIPTS = ["clock.py", "validate.py", "patch.py", "collect.py", "ingest.py", "digest.py", "brief.py", "recent.py", "snap.py"]
 
 
 def local_tz():
@@ -47,18 +48,6 @@ def t3_detect(a):
     return ({"env": env, "thread": thread} if safe_id(env) else None), thread
 
 
-def now_iso(tz):
-    m = re.fullmatch(r"(?:UTC|GMT)?([+-])(\d\d):?(\d\d)", str(tz or ""))
-    if m:
-        off = timedelta(hours=int(m[2]), minutes=int(m[3])) * (-1 if m[1] == "-" else 1)
-        return datetime.now(timezone(off)).isoformat(timespec="seconds")
-    try:
-        from zoneinfo import ZoneInfo
-        return datetime.now(ZoneInfo(tz)).isoformat(timespec="seconds")
-    except Exception:
-        return datetime.now().astimezone().isoformat(timespec="seconds")
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("folder")
@@ -76,9 +65,8 @@ def main():
     ap.add_argument("--no-t3", action="store_true", help="don't record run.t3 or watch this T3 thread")
     ap.add_argument("--empty", action="store_true", help="no starter chapter or event, for seeding history that predates the scaffold")
     a = ap.parse_args()
-    off = re.fullmatch(r"(?:UTC|GMT)?[+-](\d\d):?(\d\d)", a.tz)
-    if off and not (int(off[1]) < 24 and int(off[2]) < 60):
-        sys.exit(f"--tz {a.tz}: a UTC offset must be under 24:00 with minutes under 60")
+    if message := clock.bad_offset(a.tz):
+        sys.exit(f"--tz {message}")
 
     root = Path(a.folder).expanduser().resolve()
     live = root / "live"
@@ -107,7 +95,7 @@ def main():
             print("run.t3 is missing; add it with:\n  python3 live/patch.py <<'EOF'\n" + json.dumps({"run": {"t3": t3_run}}) + "\nEOF")
         return
 
-    now = now_iso(a.tz)
+    now = clock.now_iso(a.tz)
     owner_id = re.sub(r"[^a-z0-9]+", "", a.owner.lower()) or "owner"
     lanes = [{"id": owner_id, "name": a.owner, "short": a.owner[:8], "status": "running", "human": True}]
     for spec in filter(None, (x.strip() for x in a.lanes.split(","))):
