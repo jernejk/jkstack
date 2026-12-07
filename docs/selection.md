@@ -2,16 +2,16 @@
 
 Four skills are included, the two required ones and two optional additions, plus two blueprints. Every included skill and blueprint is a modified copy adapted for general sharing, not the original working skill; the adaptations are listed below. Blueprints live in `blueprints/`: they keep the method of a larger workflow whose tooling is not bundled, and setup does not install them.
 
-| Included | Why it earns a place | Size in bytes |
-| --- | --- | ---: |
-| live-timeline | A feed-driven page with Live, Detail and Story modes: causal arcs, owner asks, snapshots, quiet-gap compression, and lanes by model. | 231751 |
-| deep-yt-analysis | Combines caption curation, visually checked frames, claim research, and an inspectable verdict. | 21238 |
-| design-hill-climb | Uses references, fresh reviewers, hidden score targets, and bounded iteration. | 5758 |
-| dep-investigate | Separates declared, resolved, provenance, API, and runtime evidence. | 7865 |
-| demo-video (blueprint) | Evidence-first short films: claim tables, on-screen evidence labels, phone-readable pacing, and staged review. | 37749 |
-| babysit-pr (blueprint) | A token-free watcher contract, a human scrutiny gate, conflicts fixed within ownership rules, and stale approvals judged by the base branch's rules and the change since sign-off. | 29916 |
+| Included | Why it earns a place |
+| --- | --- |
+| live-timeline | A feed-driven page with Live, Detail and Story modes: causal arcs, owner asks, snapshots, quiet-gap compression, and lanes by model. |
+| deep-yt-analysis | Combines caption curation, visually checked frames, claim research, and an inspectable verdict. |
+| design-hill-climb | Uses references, fresh reviewers, hidden score targets, and bounded iteration. |
+| dep-investigate | Separates declared, resolved, provenance, API, and runtime evidence. |
+| demo-video (blueprint) | Evidence-first short films: claim tables, on-screen evidence labels, phone-readable pacing, and staged review. |
+| babysit-pr (blueprint) | A token-free watcher contract, a human scrutiny gate, conflicts fixed within ownership rules, and stale approvals judged by the base branch's rules and the change since sign-off. |
 
-All optional additions are below 60 KB. The required timeline is the exception: its self-contained HTML page alone is about 73 KB. It has no external JavaScript or CSS dependency.
+All optional additions are below 60 KB. The required timeline is the exception: its self-contained HTML page is most of that pack. It has no external JavaScript or CSS dependency.
 
 ## Inspection scope
 

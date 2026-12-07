@@ -6,7 +6,7 @@ The local assembly was checked on macOS. Original skill files were hashed before
 
 | Check | Result |
 | --- | --- |
-| `python3 tests/smoke.py` | Nine tests passed. All installs use temporary homes. |
+| `python3 tests/smoke.py` | CI runs this file. All installs use temporary homes. |
 | `python3 tests/timeline-browser.py` in a Python environment with Playwright and Chromium | Passed: a finished run at 1440 and 390 pixels in light and dark, a busy run at 390, Story and lanes at 390 and 1280, Live controls, and every mode at 390, 382 and 867. |
 | `python3 tests/helper-integration.py` | Local NuGet package resolution/provenance and frame extraction from generated media passed. |
 | Skill-creator frontmatter validator on every included skill | Six valid entrypoints: four skills and two blueprints. Descriptions are below 1024 characters. |
