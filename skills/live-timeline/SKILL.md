@@ -1,11 +1,11 @@
 ---
 name: live-timeline
-description: Follow a long-running task with a live story of chapters, causal arcs, results, blockers, image snapshots, spend, and measures. Use when you want to watch a build, research run, migration, or overnight task unfold. Not a retrospective report or a Gantt plan.
+description: Follow a long-running task with a live story of chapters, causal arcs, results, blockers, image snapshots, quiet lanes, progress trends and an offline HTML export. Use when you want to watch a build, research run, migration, or overnight task unfold. Not a retrospective report or a Gantt plan.
 ---
 
 # Live timeline
 
-A fixed HTML page renders `live/events.json`. A keeper reads selected logs and writes story beats. It observes the work without steering it. The page has no run data embedded in it. It refreshes every minute and keeps its last good feed if a read fails.
+A fixed HTML page renders `live/events.json`. A keeper reads selected logs and writes story beats. It observes the work without steering it. The live page keeps its last good feed on a failed read. It checks once a minute while visible and online, then checks immediately on reconnect. A separate offline export freezes the story at the last feed update.
 
 Works with Claude Code, Codex, and T3 Code. Resolve `SKILL_DIR` to this installed skill folder; do not assume a harness-specific path.
 
@@ -17,7 +17,7 @@ python3 "$SKILL_DIR/scripts/init.py" ./work \
   --lanes "main:Main lane,check:Check lane" --budget 50 --tz UTC
 ```
 
-The work folder receives `live-timeline.html` and `live/`: feed, schema, helpers, and `keeper/config.json`. They work independently of this installation. `--upgrade` refreshes the page, helpers, and schema while preserving the feed and config. `--force` resets an existing run; use it only when requested. `--empty` leaves out the starter chapter and event, for seeding a story that began before the scaffold. An owner listed again in `--lanes` is not duplicated. `--lead-log LEAD-LOG.md` switches the keeper to lead-log drafts.
+The work folder receives `live-timeline.html` and `live/`: feed, schema, local keeper brief (`KEEPER.md`), helpers, and `keeper/config.json`. They work independently of this installation. `--upgrade` refreshes the page, helpers, and schema while preserving the feed and config. `--force` resets an existing run; use it only when requested. `--empty` leaves out the starter chapter and event, for seeding a story that began before the scaffold. An owner listed again in `--lanes` is not duplicated. `--lead-log LEAD-LOG.md` switches the keeper to lead-log drafts.
 
 Inside T3 Code (`T3CODE_THREAD_ID` is set), `init.py` records the lead's thread in `run.t3`, so the page links "Needs you" and the header to that thread, and watches its subagent threads. `--no-t3` turns this off. Put `[thread: <id>]` on a lane's `[start]` line to link that lane to its own thread.
 
@@ -42,9 +42,22 @@ python3 work/live/validate.py
 
 `images` adds reviewed snapshots to an event. Use relative local image paths and optional captions and full-size paths. Sealed events cannot contain images, details, numbers, or links. An ask's `choices` may carry a reviewed snapshot each: `{"label": "Neon", "image": "live/thumbs/neon.jpg"}`.
 
+## Present offline
+
+From the **work folder**, using the trusted page and helpers created by this skill, run
+
+```sh
+python3 live/validate.py
+python3 live/export.py catalogue-story.html
+```
+
+Open the new file directly. **Snapshot** shows the feed time. The run map, filters, event reader, Story and update drafts work without a server. Use `--page my-page.html` for a custom scaffold filename. Choose a new output name for each copy. An older run needs `python3 "$SKILL_DIR/scripts/init.py" . --upgrade` first.
+
+The exporter validates the feed with the run config, then keeps display fields only. It omits replaced events, event detail, attachments, evidence links, thread metadata and keeper state. The file makes no feed requests and uses no browser storage. It still contains names, text, decisions, numbers and summaries, including any secrets typed into those fields. Review the entire story before sharing. Export grants no publication authority.
+
 ## Serve only reviewed output
 
-`fetch` needs HTTP. Create a separate preview directory containing only the page, `live/events.json`, and reviewed image/evidence files at their feed-relative paths. Do not serve the working directory: it contains keeper config and logs.
+The refreshing page needs HTTP. Create a separate preview directory containing only the page, `live/events.json`, and reviewed image/evidence files at their feed-relative paths. Do not serve the working directory: it contains keeper config and logs.
 
 ```sh
 python3 -m http.server 8470 --bind 127.0.0.1 --directory ./preview
@@ -54,15 +67,19 @@ This is a local preview. Remote access needs the owner's chosen authenticated ho
 
 ## Keep the story current
 
-Use [the keeper brief](references/keeper-brief.md). The cheapest reliable setup is a **lead log** ([format](references/lead-log.md)): the orchestrator appends `- HH:MM (lane/model) [tag] summary` lines as it works. `collect.py` parses them into a draft patch itself, and the keeper only adds titles and `causedBy` links, so even a small model such as GPT-6 Luna keeps an accurate story: times, numbers, kinds, chapters and images never pass through it. `collect.py --wait 20m` blocks until a source changes (on a quiet timeout it prints `QUIET` and collects nothing: send `{}` as the heartbeat), and its cursor advances only when `patch.py` installs, so a failed or truncated cycle repeats instead of losing lines. `live/recent.py` gives the keeper a one-screen view of the feed instead of the whole file, and `live/snap.py` takes before/after screenshots, checks them itself and prints the `images` JSON (needs Python Playwright). `collect.py` keeps its output under `maxChars`, holding the rest for the next pass, and ends with a NEXT line listing what the cycle's one patch must cover. In Claude Code or Codex, run a keeper only through supported task/background facilities and only when delegation is authorized. In T3 Code, use its task facility when available. Otherwise update the feed inline at milestones; a separate agent is optional. No new paid calls or recurring schedules without authorization and a cap.
+Use [the keeper brief](references/keeper-brief.md). The cheapest reliable setup is a **lead log** ([format](references/lead-log.md)): the orchestrator appends `- HH:MM (lane/model) [tag] summary` lines as it works. `collect.py` parses them into a draft patch itself, including rough titles and outcome links for matched `[done: …]` tags. A small keeper such as Luna checks the draft and sends `{"draft": true}` when complete. Use `fill` only for changed fields. `collect.py --wait 20m` blocks until a source changes (on a quiet timeout it prints `QUIET` and collects nothing: send `{}` as the heartbeat), and its cursor advances only when `patch.py` installs, so a failed or truncated cycle repeats instead of losing lines. `live/recent.py` gives the keeper a one-screen view of the feed instead of the whole file, and `live/snap.py` takes before/after screenshots, checks them itself and prints the `images` JSON (needs Python Playwright). `collect.py` keeps its output under `maxChars`, holding the rest for the next pass, and ends with a NEXT line listing what the cycle's one patch must cover. In Claude Code or Codex, run a keeper only through supported task/background facilities and only when delegation is authorized. In T3 Code, use its task facility when available. Otherwise update the feed inline at milestones; a separate agent is optional. No new paid calls or recurring schedules without authorization and a cap.
 
 A cycle reads `collect.py`, selects meaningful changes, and patches the feed. An empty patch is a heartbeat. Use a bounded cadence, normally ten minutes, and stop at the agreed deadline, budget, or completed run. A quiet lane is evidence of silence, not proof of a blocker. A keeper restart resumes from the feed and `keeper/state.json`.
 
-The page has three modes, switched in the header (a bottom bar on a phone). It opens in **Live** while the run is going and in **Story** once `run.done` is set; after that it remembers the viewer's choice. Every mode shares the header: freshness, status, **Write update** and the lead's T3 link. In Live and Detail the header also has a chapter strip: tap a chapter to jump to it. Story picks chapters from its shape-of-the-run chart instead.
+The page has three modes, switched in the header (a bottom bar on a phone). It opens in **Live** while the run is going and in **Story** once `run.done` is set; after that it remembers the viewer's choice. Every mode shares the header: freshness, status, In **Live → Now**, the two-hour chart groups visible events in ten-minute bins. Green counts successes and breakthroughs. The comparison appears once there are two hours of run history. Tap the row below to inspect the quietest running lane, an open question, a recent failure or a result. Quiet means no recorded event, edit or end for `staleAfterMin`. A lane may still have open work. On phones tap the progress line under the map to reach Now. Measures compare the first and last readings, with percentage points for percentages and fractions.
+
+**Write update** and the lead's T3 link. In Live and Detail the header also has a chapter strip: tap a chapter to jump to it. Story picks chapters from its shape-of-the-run chart instead.
 
 - **Live**: open asks with their choices sit on top. Below them, a run map with one row per lane and its model, which folds quiet gaps, draws closed starts as bars and jumps the stream to a tapped beat. Under the map, **Now** shows what each lane is running, on which model and for how long, plus progress, best result and spend. Beside it, the **Latest** stream lists beats newest or oldest first, with lenses, filters and a "new since you last looked" line; the pane collapses to give the map the full width.
 - **Detail**: views down the side (Needs you, New since you last looked, Running, Milestones, by outcome, lane, model and chapter, Biggest causes), the beats in a list, and a reader with the path that led to each beat. The overview adds a lane-by-chapter grid.
 - **Story**: the run in brief (`run.digest`, or one computed line), headline facts, the shape of the run by chapter, recent snapshots, then the chapters with their digests, outcomes and key beats, what led to what, outcomes, the owner's calls, lanes and models, and measures.
+
+In **Live → Now**, the two-hour chart groups visible events in ten-minute bins. Green counts successes and breakthroughs. The comparison appears once there are two hours of run history. Tap the row below to inspect the quietest running lane, an open question, a recent failure or a result. Quiet means no recorded event, edit or end for `staleAfterMin`. A lane may still have open work. On phones tap the progress line under the map to reach Now. Measures compare the first and last readings, with percentage points for percentages and fractions.
 
 **Write update** and `brief.py --since today` draft text; they never send it. Review text before sharing.
 

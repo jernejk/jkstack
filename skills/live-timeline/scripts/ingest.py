@@ -317,6 +317,8 @@ def parse(lines, header, feed, cfg, state, thumbs=True):
             target, tie = match_start(arg["done"], [x for x in open_starts if not (ev and x["id"] == "@" + ev["ref"]) and not_after(x, stamp)], lane)
             if target:
                 patch["edit"].setdefault(target["id"], {}).update(state="done", end=stamp)
+                if ev and kind in ("success", "breakthrough", "review", "fail"):
+                    ev["causedBy"] = [target["id"]]
                 meta["src"][target["id"]] = f"done: {arg['done']}"
                 open_starts.remove(target)
             else:
@@ -399,7 +401,7 @@ def match_start(arg, starts, lane):
     pool = sorted(same or good, key=lambda x: (round(x[0], 2), x[1]["time"]), reverse=True)
     if not pool:
         return None, False
-    if not same and len(pool) > 1 and pool[0][0] - pool[1][0] <= 0.05:
+    if len(pool) > 1 and pool[0][0] - pool[1][0] <= 0.05:
         return None, True
     return pool[0][1], False
 
@@ -417,7 +419,7 @@ def render(label, patch, unparsed, notes):
     """Compact draft for the keeper model."""
     meta = patch.get("meta") or {}
     events = patch.get("events", [])
-    out = [f'DRAFT from {label}: {len(events)} beat{"" if len(events) == 1 else "s"} (patch.py applies it with {{"draft": true}}; you add titles and causedBy)']
+    out = [f'DRAFT from {label}: {len(events)} beat{"" if len(events) == 1 else "s"} (patch.py applies it with {{"draft": true}}; fill only corrections or missing links)']
     last_day = None
     for e in events:
         t = datetime.fromisoformat(e["time"])
@@ -429,6 +431,8 @@ def render(label, patch, unparsed, notes):
         for m in patch.get("metrics", []):
             if m.get("event") == "@" + e["ref"]:
                 tail += f" [metric {m['name']}={shown(m)}]"
+        if e.get("causedBy"):
+            tail += " [from " + ", ".join(e["causedBy"]) + "]"
         if e.get("images"):
             tail += f" [img {len(e['images'])}]"
         if e.get("choices"):
@@ -467,9 +471,9 @@ def render(label, patch, unparsed, notes):
     if unparsed:
         out += ["UNPARSED (handle by hand):"] + ["  " + clip(l, 300) for l in unparsed]
     if events:
-        refs = ", ".join(f'"{e["ref"]}": {{"title": "…", "causedBy": ["e…"]}}' for e in events[:2])
-        out.append('NEXT send {"draft": true, "fill": {' + refs + ', …}}. Titles ≤ 8 words. causedBy: results → their start or nudge only. '
-                   'Skip a beat with {"skip": true}.')
+        out.append('NEXT if accurate and complete send {"draft": true}. For corrections use '
+                   '{"draft": true, "fill": {"d1": {"title": "…"}}}. Keep [from] links unless wrong. '
+                   'Skip with {"skip": true}.')
     return "\n".join(out)
 
 

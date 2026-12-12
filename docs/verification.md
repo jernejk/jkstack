@@ -52,3 +52,10 @@ Commit messages are checked for AI or model attribution trailers; history has no
 - The demo-video blueprint has not been followed end to end by a fresh agent, and its described extensions are not bundled or tested here.
 - The babysit-pr blueprint bundles no watcher. No watcher was built from its contract here, and no PR was babysat from it.
 - Nothing was published or deployed.
+
+
+## Live Timeline regression checks on Windows
+
+Run `python tests/smoke.py` and `python tests/timeline-browser.py` with Python UTF-8 mode enabled. The browser runner requires Python Playwright and local Chromium. Set `TIMELINE_CHROMIUM` to a compatible executable if needed. Set `TIMELINE_EVIDENCE` to a dedicated output directory to capture synthetic desktop and phone PNGs and a silent WebM walkthrough with Playwright's local FFmpeg. The capture overwrites its named outputs there.
+
+The smoke fixtures isolate both home variables and omit inherited thread selection. They exercise upgrade, draft cause resolution, deny rules, removal of replaced content and overwrite refusal. Chromium checks the two-hour chart, quiet-lane navigation, progress, unchanged row identity, offline polling and reconnect. It also opens a real exported file offline, advances its clock, switches modes and checks that injected markup stays inert, browser storage stays empty and only the document loads. The walkthrough uses a synthetic migration, intercepted requests and normal browser interactions. It does not demonstrate a production run or measure keeper model quality.
