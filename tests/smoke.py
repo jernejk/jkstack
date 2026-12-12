@@ -31,7 +31,8 @@ class Smoke(unittest.TestCase):
         self.base = Path(self.tmp.name)
         self.home = self.base / "home"
         self.home.mkdir()
-        self.env = dict(os.environ, HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+        self.env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+        self.env.pop("T3CODE_THREAD_ID", None)
 
     def setup(self, *args, ok=True):
         return run(sys.executable, ROOT / "setup", *args, env=self.env, ok=ok)
@@ -110,6 +111,38 @@ class Smoke(unittest.TestCase):
         self.assertNotEqual(self.setup("--both", ok=False).returncode, 0)
         self.assertEqual(list(outside.iterdir()), [])
         self.assertFalse((self.home / ".agents").exists())
+
+    def test_snapshot_is_scoped_validated_and_non_destructive(self):
+        work = self.init()
+        live = work / "live"
+        out = work / "presentation.html"
+        feed = self.feed(work)
+        feed.update(batch="hidden-batch", extra="hidden-extra")
+        feed["run"]["t3"] = {"env": "demo", "thread": "hidden-thread"}
+        feed["events"][0].update(title="hidden-replaced")
+        feed["events"].append({**feed["events"][0], "id": "e002", "supersedes": "e001",
+                               "title": "Visible", "summary": "</script><script>window.attack=1</script>",
+                               "detail": "hidden-detail", "links": [{"path": "hidden-file"}],
+                               "images": [{"path": "hidden-image.png"}]})
+        (live / "events.json").write_text(json.dumps(feed))
+        original = (live / "events.json").read_bytes()
+        run(sys.executable, ROOT / "skills/live-timeline/scripts/init.py", work, "--upgrade", env=self.env)
+        self.assertTrue((live / "KEEPER.md").exists())
+        cmd = (sys.executable, live / "export.py", out)
+        run(*cmd, env=self.env)
+        html = out.read_text(encoding="utf-8")
+        self.assertNotIn("hidden-", html)
+        self.assertNotIn("</script><script>window.attack", html)
+        self.assertIn("Visible", html)
+        self.assertIn("Content-Security-Policy", html)
+        self.assertNotEqual(run(*cmd, env=self.env, ok=False).returncode, 0)
+        self.assertEqual(out.read_text(encoding="utf-8"), html)
+        out.unlink()
+        for invalid in ('{"deny":{"phrases":["Visible"]}}', '{', '{"deny":{"wordsFile":"absent.txt"}}'):
+            (live / "keeper/config.json").write_text(invalid)
+            self.assertNotEqual(run(*cmd, env=self.env, ok=False).returncode, 0)
+            self.assertFalse(out.exists())
+        self.assertEqual((live / "events.json").read_bytes(), original)
 
     def test_timeline_patch_and_privacy_rejection(self):
         work = self.init()
@@ -255,6 +288,8 @@ Snapshots: see header. Ignore this prose.
         self.assertEqual(ev["d3"]["time"], "2026-11-21T00:10:00+10:00")
         self.assertEqual((ev["d1"]["lane"], ev["d1"]["model"], ev["d1"]["thread"], ev["d1"]["state"]), ("main", "opus-5", "th_abc-1", "running"))
         self.assertEqual(ev["d3"]["lane"], "main")
+        self.assertEqual(ev["d3"]["causedBy"], ["@d1"])
+        self.assertIn("[from @d1]", out)
         self.assertEqual(ev["d1"]["title"], "Opus builds the path on grey boxes")
         self.assertEqual((ev["d4"]["kind"], ev["d4"]["ask"], ev["d4"]["choices"]), ("blocked", "Which art style?", ["Neon", "Paper", "Pixel"]))
         self.assertEqual(ev["d5"]["lane"], "owner")
@@ -298,6 +333,7 @@ Snapshots: see header. Ignore this prose.
         self.assertEqual(len(data["events"]), 10)
         self.assertEqual(data["events"][-1]["title"], "Own beat")
         self.assertNotIn("d2", out["refs"])
+        self.assertEqual(data["events"][1]["causedBy"], [out["refs"]["d1"]])
         first = data["events"][0]
         self.assertEqual((first["state"], first["end"]), ("done", "2026-11-21T00:10:00+10:00"))
         self.assertNotIn("causedBy", first)
@@ -633,6 +669,15 @@ Snapshots: see header. Ignore this prose.
         self.assertEqual(self.draft(work)["edit"], {"@d3": {"state": "done", "end": "2026-11-20T10:05:00+10:00"}})
         self.assertNotIn("UNMATCHED", out)
 
+    def test_same_lane_ambiguous_done_needs_an_id(self):
+        work = self.lead_work("- 10:00 (main) [start] Check cases east.\n"
+                              "- 10:05 (main) [start] Check cases west.\n"
+                              "- 10:10 (main) [result] [done: Check cases] Verified.\n")
+        out = self.collect(work, commit=False)
+        self.assertIn("AMBIGUOUS done", out)
+        self.assertFalse(self.draft(work).get("edit"))
+        self.assertNotIn("causedBy", self.draft(work)["events"][-1])
+
     def test_done_never_closes_its_own_line_and_ties_across_lanes_stay_unresolved(self):
         work = self.lead_work("- 10:00 (sol) [start] Check parser cases.\n- 10:05 (qa) [start] Check formatter cases.\n"
                               "- 10:10 (main) [result] [done: check cases] Checks done.\n- 10:20 (main) [start] [done: Fix lone] Fix lone.\n")
@@ -665,7 +710,7 @@ Snapshots: see header. Ignore this prose.
         config = work / "live/keeper/config.json"
         config.write_text(json.dumps({**json.loads(config.read_text()), "leadLog": "open/LEAD-LOG.md"}))
         out = run(sys.executable, work / "live/collect.py", env=self.env).stdout
-        self.assertIn("SKIPPED lead log: open/LEAD-LOG.md resolves into a private folder", out)
+        self.assertIn("SKIPPED lead log: open/LEAD-LOG.md resolves into a private folder", out.replace(os.sep, "/"))
         self.assertNotIn("Private marker", out)
 
         work = self.lead_work("- 10:00 (main) [result] Shot. [img: shots/innocent.png | Marker] [img: shots/fine.png | Fine]\n", name="work2")
@@ -1025,6 +1070,10 @@ Snapshots: see header. Ignore this prose.
         (work / "live/events.json").write_text(json.dumps(data))
         out = run(sys.executable, work / "live/recent.py", env=self.env).stdout
         self.assertRegex(out, r"(?m)^ACTIVE main \(")
+        self.assertIn("QUIET LANES qa e002", out)
+        data["events"][1]["updated"] = now.isoformat(timespec="seconds")
+        (work / "live/events.json").write_text(json.dumps(data))
+        self.assertNotIn("QUIET LANES", run(sys.executable, work / "live/recent.py", env=self.env).stdout)
         data["run"]["done"] = True
         (work / "live/events.json").write_text(json.dumps(data))
         self.assertRegex(run(sys.executable, work / "live/recent.py", env=self.env).stdout, r"(?m)^ACTIVE none \(")

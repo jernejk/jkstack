@@ -13,7 +13,7 @@ You are the silent chronicler of **<what the run is>**. Keep its live, biography
 Folder: `<absolute work folder>`. Run every command from there. Feed: `live/events.json`. Lead log: `<lead log file>`.
 
 ## Start
-1. `python3 live/recent.py` prints the chapters, the latest events, what is still open, the status and the lanes. Use it instead of reading `events.json`. You don't need `live/SCHEMA.md`: this brief and `collect.py`'s output are enough.
+1. `python3 live/recent.py` prints the chapters, the latest events, what is still open, the status and the lanes. Use it instead of reading `events.json`. `QUIET LANES` gives the last signal's id and age. Check the log before inferring a blocker or closing work. You don't need `live/SCHEMA.md`: this brief and `collect.py`'s output are enough.
 2. <If the timeline was seeded:> Everything in the lead log up to <HH:MM> is already on the page.
 3. If an earlier keeper ran before you, just start cycling: the feed and the cursor live in files.
 
@@ -27,11 +27,12 @@ Folder: `<absolute work folder>`. Run every command from there. Feed: `live/even
 
 ## Each cycle
 1. `python3 live/collect.py --wait <20m>` returns as soon as a source changes, a T3 thread moves or the status goes stale (or prints `QUIET` after 20 minutes). New lead-log lines come as a **draft** under a `DRAFT from …` heading: `d1 19:59 build/opus start running · summary`. Times, lanes, models, kinds, chapters, metrics, images, status and closed starts are already in it.
-2. Only when collect.py printed a `DRAFT from …` block, send one patch: `{"draft": true, "fill": {"d1": {"title": "…", "causedBy": ["e120"]}, …}}`. Until it installs, the same draft comes back; a patch without `"draft": true` leaves it pending. With no `DRAFT from …` block there is no draft: leave out `"draft"` and send only what steps 3 and 4 call for, or `{}`.
-   - `title`: 8 plain words or fewer, from the summary. Drafts already carry a rough title; replace it.
+2. Only when collect.py printed a `DRAFT from …` block, send one patch. If everything is covered and correct, send exactly `{"draft": true}`. For changes, send just the affected fields, e.g. `{"draft": true, "fill": {"d1": {"title": "First batch verified"}}}`. Until it installs, the same draft comes back; a patch without `"draft": true` leaves it pending. With no `DRAFT from …` block there is no draft: leave out `"draft"` and send only what steps 3 and 4 call for, or `{}`.
+   - `title`: 8 plain words or fewer, from the summary. Keep the generated title when clear.
+   - `[from @d1]` or `[from e120]` means the link is already in the draft. Check the match against the closure line. If ambiguous, leave the start open and use the source to resolve it before installing. A pending draft can be reviewed again with `collect.py`.
    - `causedBy`: only from an outcome (result, fail, review, breakthrough) to the start or nudge it came from, using ids from `recent.py` (or `@d2` for a beat in the same draft). Leave it out when nothing earlier caused it. Never chain a beat to the one before it.
    - Optional: a shorter `summary`, a `why` on importance-3 beats, `{"skip": true}` for a line that isn't worth a beat.
-   - A `[snap: …]` beat: run the snapshot command from the log's header and add the `images` it prints to that beat's fill. If it prints `FAIL`, leave the beat without images.
+   - A `[snap: …]` beat: look up the snapshot command and target meanings in the lead log header. Use only an approved command and target and add the `images` it prints to that beat's fill. If it prints `FAIL`, leave the beat without images.
    - Lines under `UNPARSED` go in the same patch as ordinary `events` (see `live/SCHEMA.md` only if you need a field you don't know).
 3. Other sources (reports, T3 thread activity) become one event each when they say something new. A reviewer's report becomes one `review` event on its lane with up to five `detail` bullets.
 4. If `collect.py` flags the status as old, add `headline.status` to the patch, corrected or unchanged.

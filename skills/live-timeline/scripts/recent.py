@@ -27,17 +27,26 @@ print("LANES " + " ".join(f"{l['id']}:{l.get('status', '')}" for l in data.get("
 busy = {e["lane"] for e in still}
 limit = (data.get("run") or {}).get("staleAfterMin", 30)
 now = datetime.now(timezone.utc)
-recent = set()
+last = {}
 for e in events:
-    try:
-        if (now - datetime.fromisoformat(e["time"])).total_seconds() / 60 <= limit:
-            recent.add(e["lane"])
-    except (KeyError, ValueError):
-        pass
+    for key in ("time", "updated", "end"):
+        if not e.get(key):
+            continue
+        try:
+            at = datetime.fromisoformat(e[key])
+            if at.tzinfo and (e["lane"] not in last or last[e["lane"]][0] < at):
+                last[e["lane"]] = (at, e["id"])
+        except (TypeError, ValueError):
+            pass
+recent = {lane for lane, (at, _) in last.items() if (now - at).total_seconds() < limit * 60}
 lanes = [l for l in data.get("lanes", []) if not l.get("human")]
 over = (data.get("run") or {}).get("done")
 active = [] if over else [l["id"] for l in lanes if l.get("status") not in ("done", "failed", "paused", "idle") and l["id"] in busy | recent]
-print("ACTIVE " + (" ".join(active) or "none") + f" (an open start or blocker, or an event in the last {limit} min)")
-idle = [l["id"] for l in lanes if l.get("status") == "running" and l["id"] not in active]
+print("ACTIVE " + (" ".join(active) or "none") + f" (an open start or blocker, or an event, edit or end in the last {limit} min)")
+quiet = [] if over else [l["id"] for l in lanes if l.get("status") == "running" and l["id"] in last and l["id"] not in recent]
+if quiet:
+    print("QUIET LANES " + " · ".join(f"{lane} {last[lane][1]} {(now - last[lane][0]).total_seconds() // 60:.0f}m" for lane in quiet)
+          + " (last signal only, verify before closing)")
+idle = [] if over else [l["id"] for l in lanes if l.get("status") == "running" and l["id"] not in active]
 if idle:
     print("NOT ACTIVE (marked running): " + " ".join(idle) + ". Send lanes {id: \"done\"} only when the log says the lane finished.")

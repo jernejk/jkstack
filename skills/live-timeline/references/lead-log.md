@@ -1,6 +1,6 @@
 # The lead log
 
-A plain Markdown file the work writes as it goes, one line per beat. `collect.py` parses each new line into a draft event itself (time, lane, model, kind, state, chapter, metrics, images, status), so the keeper only writes short titles and links results to their starts. A cheap model keeps a good story for few tokens, and the facts never pass through it.
+A plain Markdown file the work writes as it goes, one line per beat. `collect.py` parses each new line into a draft event itself (time, lane, model, kind, state, chapter, metrics, images, status), including a short title and a link when an outcome explicitly closes a matched start. A cheap model keeps a good story for few tokens, and the facts never pass through it.
 
 Set `"leadLog": "LEAD-LOG.md"` in `live/keeper/config.json` (`init.py --lead-log LEAD-LOG.md` does it).
 
@@ -45,6 +45,15 @@ The orchestrator writes it. Lanes can append their own lines too.
 | none | an `update`, importance 1 |
 
 Tags add to the line's event; they never make an event of their own. A line whose only tags are `[status:]`, `[progress:]`, `[best:]`, `[metric:]` or `[done:]` changes the headline, metrics or that start, and adds no event.
+
+## A short keeper cycle
+
+```text
+- 09:00 (main/luna) [start] Check the first batch
+- 09:12 (main) [result] [done: Check the first batch] All twelve rows match. [progress: 1/4 batches]
+```
+
+The result displays `[from @d1]` in the draft. A result, review, failure or breakthrough with a matched `[done: …]` inherits that start as its cause. Prefer the exact event id for similar titles. Check the proposed edits before installing. A bare review can still close a start, but adds no automatic cause. With no other changes or warnings, send `{"draft": true}` to `patch.py`. It resolves the reference and commits the cursor.
 
 ## Header
 

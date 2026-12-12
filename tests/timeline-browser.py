@@ -63,16 +63,168 @@ def no_overflow(page, what):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"sideways scroll: {what}"
 
 
+def demo_feed(feed):
+    """Synthetic working run with a quiet lane, a decision, and linked results."""
+    now = datetime.now(timezone.utc)
+    ago = lambda m: stamp(now - timedelta(minutes=m))
+    feed["run"].update(title="Atlas · Catalogue migration", start=ago(150), done=False, staleAfterMin=30,
+                       digest=["The import now preserves every identifier. Two image batches await the final format decision."])
+    feed["updated"] = ago(0)
+    feed["headline"] = {"status": {"tone": "warn", "text": "Final checks", "note": "One format decision remains"},
+                        "progress": {"value": 18, "of": 20, "label": "batches verified"},
+                        "best": {"text": "All 12,400 IDs preserved", "eventId": "e9"},
+                        "spend": {"usd": 18.4, "budgetUsd": 50}}
+    feed["lanes"] = [feed["lanes"][0]] + [
+        {"id": lane, "name": name, "short": "Verify" if lane == "check" else name, "model": model, "status": "running"}
+        for lane, name, model in [("load", "Import", "astra"), ("check", "Verification", "luna"), ("art", "Images", "sol")]]
+    feed["chapters"] = [{"id": "c1", "start": ago(150), "title": "Map the archive"},
+                        {"id": "c2", "start": ago(85), "title": "Move the catalogue"},
+                        {"id": "c3", "start": ago(38), "title": "Verify every batch"}]
+    feed["events"] = []
+
+    def beat(mins, lane, kind, title, summary, **extras):
+        feed["events"].append(dict(id=f"e{len(feed['events']) + 1}", time=ago(mins), lane=lane, kind=kind,
+                                   importance=2, title=title, summary=summary, **extras))
+
+    beat(150, "load", "start", "Index the archive", "Group records by original identifier.", state="done", end=ago(108))
+    beat(108, "load", "success", "Twenty batches mapped", "Every batch has a stable key.", causedBy=["e1"])
+    beat(95, "art", "start", "Check image variants", "Compare storage and colour fidelity.", state="running")
+    beat(83, "load", "start", "Transfer records", "Keep source IDs through the move.", state="done", end=ago(24))
+    beat(76, "art", "review", "Two formats meet the brief", "Both retain the original colour profile.")
+    beat(64, "check", "fail", "Duplicate names collide", "Two records share a display name.")
+    beat(54, "load", "success", "Keys replace display names", "Duplicates import independently.")
+    beat(38, "check", "start", "Verify each batch", "Compare source and destination checksums.", state="running")
+    beat(24, "load", "breakthrough", "Every identifier survived the move", "12,400 source IDs match.", causedBy=["e4"])
+    beat(16, "check", "success", "First sixteen batches match", "No checksum differences.", causedBy=["e8"])
+    beat(12, "check", "success", "Two more batches pass", "Only the image batches remain.", causedBy=["e8"])
+    beat(4, "load", "blocked", "Choose the image format", "WebP saves space. PNG preserves original bytes.",
+         ask="Which format should the last two batches use?", choices=["WebP", "PNG"])
+    feed["metrics"] = [{"name": "Verified", "value": n, "of": 20, "time": ago(m)} for n, m in [(4, 32), (16, 16), (18, 12)]]
+    return feed
+
+
+def insights(browser, html, feed):
+    context, page, errors = open_page(browser, html, feed, clock=True)
+    assert "4 wins" in page.locator(".pulse").inner_text()
+    assert "vs 1 previous hour" in page.locator(".pulse").inner_text()
+    assert page.locator(".hist i").count() == 12 and "Images" in page.locator(".signal").inner_text()
+    assert "90%" in page.locator(".hcells").inner_text()
+    page.evaluate("window.kept = document.querySelector('.list .row')")
+    poll(page)
+    assert page.evaluate("window.kept === document.querySelector('.list .row')")
+    lane = page.locator(".lanes .lane").first
+    lane.focus()
+    focused_lane = lane.get_attribute("data-id")
+    age = page.locator(".lanes .silent [data-since]").first
+    old_age = age.inner_text()
+    page.clock.fast_forward(35 * 60000)
+    poll(page)
+    assert page.evaluate("document.activeElement.dataset.id") == focused_lane
+    assert age.inner_text() != old_age
+    context.close()
+    context, page, errors = open_page(browser, html, feed, mode="story", clock=True)
+    age = page.locator(".facts dt").first
+    old_age = age.inner_text()
+    page.clock.fast_forward(35 * 60000)
+    poll(page)
+    assert age.inner_text() != old_age and not errors
+    context.close()
+    context, page, errors = open_page(browser, html, feed, clock=True)
+    page.locator(".signal").click()
+    assert "Two formats" in page.locator(".sheet-wrap").inner_text()
+    page.keyboard.press("Escape")
+    page.locator('[data-tab="measures"]').click()
+    assert "70 pp" in page.locator(".lbody").inner_text()
+    calls = []
+    page.on("request", lambda req: calls.append(req.url))
+    context.set_offline(True)
+    page.wait_for_function("document.querySelector('#feedText').textContent.includes('Offline')")
+    poll(page)
+    assert calls == []
+    feed["run"]["title"] = "Reconnected"
+    context.set_offline(False)
+    page.locator("#runTitle", has_text="Reconnected").wait_for(timeout=3000)
+    assert len(calls) == 1 and not errors, (calls, errors)
+    context.close()
+    print("PASS insights, quiet-lane drilldown, unchanged DOM, offline pause and immediate reconnect")
+
+
+def standalone(browser, work, feed):
+    feed["events"][-1]["summary"] = '</script><img src=x onerror="window.attack=1">'
+    feed["events"][-1]["choices"][0] = {"label": "WebP", "image": "live/thumbs/demo.png"}
+    (work / "live/events.json").write_text(json.dumps(feed))
+    path = work / "offline.html"
+    subprocess.run([sys.executable, str(work / "live/export.py"), str(path)], check=True)
+    for width in (390, 1280):
+        context = browser.new_context(viewport={"width": width, "height": 844}, offline=True)
+        page = context.new_page()
+        errors, requests = [], []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda req: requests.append(req.url))
+        page.clock.install()
+        page.goto(path.as_uri())
+        page.locator("#feedText", has_text="Snapshot").wait_for(timeout=3000)
+        if width < 700:
+            page.locator(".quick").click()
+        assert page.locator(".pulse").bounding_box()["y"] >= page.locator(".ltabs").bounding_box()["y"] + 40
+        before = page.locator(".pulse").inner_text()
+        page.clock.fast_forward("02:00:00")
+        assert page.locator(".pulse").inner_text() == before
+        assert not page.evaluate("window.attack || document.querySelector('img') !== null")
+        no_overflow(page, "file export")
+        for mode in ("story", "detail", "live"):
+            switch(page, mode)
+            no_overflow(page, mode)
+        assert page.evaluate("localStorage.length") == 0
+        assert requests == [path.as_uri()] and not errors, (requests, errors)
+        context.close()
+    print("PASS standalone file: frozen, no requests beyond document, no storage, inert markup, all modes")
+
+
+def capture(browser, html, feed, folder):
+    """Optional real browser evidence. No production page, browser profile or feed is opened."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for width, height, theme in [(1440, 960, "dark"), (390, 844, "light"), (390, 844, "dark")]:
+        context, page, errors = open_page(browser, html, feed, width, height, theme)
+        if width == 390:
+            page.screenshot(path=folder / f"map-{width}-{theme}.png")
+            page.locator(".quick").click()
+        page.screenshot(path=folder / f"now-{width}-{theme}.png")
+        switch(page, "story")
+        page.screenshot(path=folder / f"story-{width}-{theme}.png")
+        assert not errors, errors
+        context.close()
+    size = {"width": 1440, "height": 960}
+    with tempfile.TemporaryDirectory() as video_dir:
+        context = browser.new_context(viewport=size, color_scheme="dark", record_video_dir=video_dir, record_video_size=size)
+        page = context.new_page()
+        serve(page, html, feed)
+        page.goto("https://timeline.test/")
+        page.locator(".signal").wait_for()
+        page.wait_for_timeout(2300)
+        page.locator(".signal").click()
+        page.wait_for_timeout(2000)
+        page.keyboard.press("Escape")
+        page.locator('[data-tab="measures"]').click()
+        page.wait_for_timeout(1800)
+        switch(page, "story")
+        page.wait_for_timeout(2700)
+        page.locator("#updBtn").click()
+        page.wait_for_timeout(2200)
+        context.close()
+        page.video.save_as(folder / "atlas-demo.webm")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="timeline-browser-") as tmp:
         work = Path(tmp) / "work"
         subprocess.run([sys.executable, str(ROOT / "skills/live-timeline/scripts/init.py"), str(work),
-                        "--title", "Catalogue import", "--owner", "Owner", "--tz", "UTC"],
+                        "--title", "Catalogue import", "--owner", "Owner", "--tz", "UTC", "--no-t3"],
                        check=True, capture_output=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         base = lambda: json.loads((work / "live/events.json").read_text())
         html = (work / "live-timeline.html").read_text()
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = p.chromium.launch(executable_path=os.environ.get("TIMELINE_CHROMIUM"))
             finished_import(browser, html, base())
             busy_feed(browser, html, base())
             story_and_lanes(browser, html, base())
@@ -81,6 +233,10 @@ def main():
             phones(browser, html, base())
             refresh_cases(browser, html, base)
             layout_cases(browser, html, base)
+            insights(browser, html, demo_feed(base()))
+            if os.environ.get("TIMELINE_EVIDENCE"):
+                capture(browser, html, demo_feed(base()), Path(os.environ["TIMELINE_EVIDENCE"]))
+            standalone(browser, work, demo_feed(base()))
             browser.close()
 
 

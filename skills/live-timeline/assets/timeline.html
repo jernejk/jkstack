@@ -455,14 +455,14 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-live .ltabs .tm{display:inline-flex}
 .m-live .left.pmap .lbody{display:none}
 .m-live .left:not(.pmap) .mapbox{display:none}
-.m-live .lbody{flex:none;height:250px;overflow:auto;overscroll-behavior:contain}
+.m-live .lbody{flex:1 1 250px;min-height:0;overflow:auto;overscroll-behavior:contain}
 .m-live .mapbox{border-bottom:0}
 .m-live .rh2{padding:5px 10px 4px 12px}
 .m-live .rh2 .cap{display:none}
 .m-live .zoom button{min-height:40px;min-width:44px;padding:0 10px}
 .m-live .rib{margin:0 10px 0 12px}
-.m-live .rib-l{width:60px}
-.m-live .ll{padding:0 7px}
+.m-live .rib-l{width:78px}
+.m-live .ll{padding:0 5px}
 .m-live .ll b{font-size:12px}
 .m-live .peek{min-height:46px;padding:5px 10px 6px}
 .m-live .legend{font-size:11.5px;gap:2px 10px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;white-space:nowrap}
@@ -488,6 +488,9 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-live .rib{grid-column:1/3;grid-row:1;margin-top:6px}
 .m-live .zoom{grid-column:2;grid-row:2;margin:2px 10px 2px 0}
 .m-live .peek{grid-column:1;grid-row:2;min-width:0}
+}
+@media (max-width:699px) and (min-height:810px){
+.m-live .panes:not(.wide){grid-template-rows:fit-content(min(246px,44%)) minmax(0,1fr)}
 }
 @media (max-width:699px) and (max-height:720px){
 .m-live .panes{grid-template-rows:fit-content(28%) minmax(0,1fr)}
@@ -522,6 +525,7 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-detail .un.on,.m-detail .row.new .un{background:var(--accent)}
 .m-detail .pv .un{margin:0 3px}
 .m-detail .dot{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--tx3);flex:none;margin:0 3px;display:inline-block}
+.m-detail .dot[hidden]{display:none}
 .m-detail .dot.on{background:var(--live);border-color:var(--live)}
 .m-detail .sech{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:10px 9px 3px;font-size:12.5px;font-weight:650;color:var(--tx3)}
 .m-detail button.sech:hover{color:var(--tx)}
@@ -802,11 +806,46 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-story .singles{columns:1}
 .m-story .tabs{margin:24px -16px 0;padding:6px 10px 0}
 }
+.pulse{margin:12px 14px 0;border:1px solid var(--line2);border-radius:14px;overflow:hidden;background:linear-gradient(110deg,color-mix(in srgb,var(--live) 10%,var(--panel)),var(--panel) 58%,color-mix(in srgb,var(--accent) 10%,var(--panel)))}
+.rhythm{display:grid;grid-template-columns:1fr minmax(140px,44%);align-items:center;gap:12px;padding:12px 16px;font-weight:600}
+.rhythm b{font-size:30px;line-height:1;color:var(--live);vertical-align:baseline;margin-right:2px}
+.rhythm small{display:block;font-size:12px;color:var(--tx2);font-weight:400;margin-top:4px}
+.rhythm strong{color:var(--live)}
+.hist{height:30px;display:flex;align-items:end;gap:4px}
+.hist i{flex:1;border-radius:3px 3px 0 0;background:linear-gradient(to top,var(--live) var(--wins),var(--accent) var(--wins) var(--total),var(--line) var(--total));height:100%}
+.hist i:nth-child(7){margin-left:6px}
+.signal{display:flex;align-items:center;gap:10px;width:100%;padding:8px 16px;min-height:42px;text-align:left;border-top:1px solid var(--line);font-weight:550}
+.signal:hover{background:var(--raise)}
+.signal span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.signal b{margin-left:auto;white-space:nowrap;color:var(--accent);font-size:12px}
+.signal.watch b,.m-live .lane .silent{color:var(--sig)}
+.hc .bar i{background:linear-gradient(90deg,var(--accent),var(--live))}
+@media(max-width:699px){
+.pulse{margin:8px 8px 0}
+.rhythm{font-size:12px;gap:6px;padding:8px 10px;grid-template-columns:1fr 46%}
+.rhythm b{font-size:24px}
+.rhythm small{font-size:11px}
+.signal{padding:6px 10px;font-size:13px}
+.m-live .lbody .hcells{margin:8px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.m-live .ltabs svg{display:none}
+.m-live .left:not(.pmap){overflow:hidden}
+.m-live .lbody .hcells{padding-bottom:4px}
+.m-live .lbody .hc{padding:6px 8px}
+.m-live .lbody .hc .hl{font-size:11px}
+.quick{min-width:0;display:flex;gap:6px;width:100%;align-items:center;min-height:40px;text-align:left}
+.quick b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--live)}
+.quick span{white-space:nowrap;margin-left:auto;color:var(--accent)}
+}
 </style>
 </head>
 <body>
 <div id="app" class="app"></div>
+<script id="snapshot" type="application/json"></script>
 <script>
+const snapshot = document.getElementById('snapshot').textContent;
+const frozen = snapshot ? JSON.parse(snapshot) : null;
+const snapshotTime = frozen && Date.parse(frozen.updated);
+const clockNow = frozen ? () => snapshotTime : Date.now.bind(Date);
 const LT = (() => {
 'use strict';
 const FEED = 'live/events.json';
@@ -816,8 +855,8 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ls = {
-  get(k) { try { return localStorage.getItem(STORE + k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(STORE + k, v); } catch {} }
+  get(k) { if (frozen) return null; try { return localStorage.getItem(STORE + k); } catch { return null; } },
+  set(k, v) { if (frozen) return; try { localStorage.setItem(STORE + k, v); } catch {} }
 };
 const app = $('#app');
 const KIND = {
@@ -896,7 +935,7 @@ const fmt = {
     if (h < 48) return h + ' h';
     return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} d`;
   },
-  ago: t => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : fmt.dur(Date.now() - t) + ' ago'; },
+  ago: t => { const m = Math.round((clockNow() - t) / 60000); return m < 1 ? 'just now' : fmt.dur(clockNow() - t) + ' ago'; },
   num: n => {
     const v = typeof n.value === 'number' ? n.value.toLocaleString('en-AU', { maximumFractionDigits: 3 }) : String(n.value);
     if (n.of != null) return `${v}/${n.of}`;
@@ -915,6 +954,7 @@ function safeImagePath(value) {
 }
 const BLOCKED_LINK = /(^|\/)private\/|^\/|^~|^file:|\.\.\//i;
 function safeHref(p) {
+  if (frozen) return null;
   p = String(p).replace(/&amp;/g, '&');
   let u;
   try { u = new URL(p, location.href); } catch { return null; }
@@ -938,7 +978,7 @@ function md(src) {
 function normalize(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.events)) throw new Error('missing events array');
   const run = raw.run || raw.night || {};
-  const lanes = [], laneMap = {};
+  const lanes = [], laneMap = Object.create(null);
   for (const l of Array.isArray(raw.lanes) ? raw.lanes : []) {
     if (!l || !l.id || laneMap[l.id]) continue;
     const lane = { id: String(l.id), name: String(l.name || l.id), short: String(l.short || l.name || l.id).slice(0, 8), status: l.status || 'running', human: !!l.human,
@@ -980,7 +1020,7 @@ function normalize(raw) {
     updated: Date.parse(raw.updated) || null,
     run: {
       title: String(run.title || 'Live timeline'), eyebrow: run.eyebrow ? String(run.eyebrow) : '', owner: String(run.owner || 'You'), tz: run.tz || '',
-      footer: run.footer ? String(run.footer) : '', start: Date.parse(run.start) || (events[0] ? events[0].t : Date.now()), end: Date.parse(run.end) || null,
+      footer: run.footer ? String(run.footer) : '', start: Date.parse(run.start) || (events[0] ? events[0].t : clockNow()), end: Date.parse(run.end) || null,
       staleAfterMin: +run.staleAfterMin || 30, done: !!run.done,
       digest: (Array.isArray(run.digest) ? run.digest : run.digest ? [run.digest] : []).map(String).slice(0, 4),
       t3: run.t3 && typeof run.t3 === 'object' ? run.t3 : null
@@ -999,8 +1039,17 @@ function pickKeys(c, n = 4) {
 }
 const union = iv => { let total = 0, end = -Infinity; for (const [a, b] of iv.sort((x, y) => x[0] - y[0])) { if (b > end) { total += b - Math.max(a, end); end = b; } } return total; };
 const T3_ID = /^[A-Za-z0-9_:%.-]{1,200}$/;
+function activity(R) {
+  for (const l of R.lanes) {
+    const available = !R.finished && !l.human && !/^(done|paused|idle|failed)$/.test(l.status);
+    l.quiet = available && l.status === 'running' && R.now - l.signal >= R.stale;
+    l.active = available && !!(l.running.length || l.asks.length || (l.last && !l.quiet));
+  }
+  R.activeLanes = R.agents.filter(l => l.active);
+  R.quiet = R.agents.filter(l => l.quiet).sort((a, b) => a.signal - b.signal);
+}
 function prepare(d) {
-  const run = d.run, now = Date.now();
+  const run = d.run, now = clockNow();
   const R = { run, headline: d.headline, updated: d.updated, finished: run.done, owner: run.owner, stale: run.staleAfterMin * 6e4 };
   const lastT = d.events.length ? d.events[d.events.length - 1].t : now;
   R.end = run.done ? (run.end || lastT) : now;
@@ -1037,18 +1086,19 @@ function prepare(d) {
   });
   R.last = R.events[R.events.length - 1] || null;
   R.start = Math.min(run.start, R.events.length ? R.events[0].t : run.start);
-  const recent = now - R.stale;
+
   R.lanes.forEach(l => {
     l.last = l.events[l.events.length - 1] || null;
     for (const e of l.events) { if (e.ownModel) l.model = e.ownModel; if (e.thread) l.thread = e.thread; }
-    l.active = !run.done && !l.human && !/^(done|paused|idle|failed)$/.test(l.status) && (l.running.length > 0 || l.asks.length > 0 || (l.last && l.last.t > recent));
+    l.signal = l.events.reduce((t, e) => Math.max(t, e.t, e.updated || 0, e.end || 0), R.start);
+    l.signalEvent = l.events.findLast(e => Math.max(e.t, e.updated || 0, e.end || 0) === l.signal);
     l.wins = l.events.filter(e => e.outcome === 'worked').length;
     l.fails = l.events.filter(e => e.kind === 'fail').length;
     l.worked = union(l.starts.map(e => [e.t, e.endT]));
     l.since = l.running.length ? l.running[0].t : null;
   });
   R.agents = R.lanes.filter(l => !l.human);
-  R.activeLanes = R.agents.filter(l => l.active);
+  activity(R);
   R.running = R.events.filter(e => e.running);
   R.asks = R.events.filter(e => e.open);
   const mm = new Map();
@@ -1117,7 +1167,7 @@ const isNew = e => look.since != null ? e.t > look.since || (e.updated > look.si
 const seenLabel = () => 'New since ' + (look.since != null ? fmt.dayTime(look.since) : look.at ? fmt.dayTime(look.at) : 'your last visit');
 const storedIds = () => { try { const a = JSON.parse(ls.get('seenIds') || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
 function markSeen() {
-  look.ids = new Set([...storedIds(), ...data.events.map(e => e.id)]); look.at = Date.now(); look.since = null;
+  look.ids = new Set([...storedIds(), ...data.events.map(e => e.id)]); look.at = clockNow(); look.since = null;
   ls.set('seenIds', JSON.stringify([...look.ids])); ls.set('lookedAt', String(look.at));
   if (state.R) state.R.seen = look.at;
 }
@@ -1162,18 +1212,21 @@ function sparkline(points, w = 96, h = 26) {
 function metricDelta(m) {
   if (m.points.length < 2) return null;
   const a = m.first.of ? m.first.value / m.first.of : m.first.value, b = m.lastP.of ? m.lastP.value / m.lastP.of : m.lastP.value;
-  if (typeof a !== 'number' || typeof b !== 'number' || a === b) return { text: 'no change', good: null };
+  if (!Number.isFinite(a) || !Number.isFinite(b) || !!m.first.of !== !!m.lastP.of || m.first.unit !== m.lastP.unit) return null;
+  if (a === b) return { text: 'no change', good: null };
   const d = b - a, good = m.better === 'lower' ? d < 0 : d > 0;
-  return { text: d > 0 ? '▲' : '▼', good };
+  const ratio = m.first.of && m.lastP.of;
+  const delta = Math.abs(d * (ratio ? 100 : 1)).toLocaleString('en-AU', { maximumFractionDigits: 3 });
+  return { text: (d > 0 ? '▲ ' : '▼ ') + delta + (ratio || m.unit === '%' ? ' pp' : ''), good };
 }
 const tally = (count, kinds = ['breakthrough', 'success', 'fail', 'blocked', 'review', 'nudge']) =>
   kinds.filter(k => count[k]).map(k => `<span class="tl" title="${count[k]} ${esc(KIND[k].group.toLowerCase())}">${glyph(k)}<b class="num">${count[k]}</b></span>`).join('');
 const kindLabel = (k, R) => k === 'nudge' ? `${R.owner} call` : KIND[k].label;
-const since = t => `<span data-since="${t}">${fmt.dur(Date.now() - t)}</span>`;
+const since = t => `<span data-since="${t}">${fmt.dur(clockNow() - t)}</span>`;
 function headCells(R) {
   const h = R.headline, out = [];
   const pr = h.progress;
-  if (pr && +pr.of) { const pct = Math.min(100, +pr.value / +pr.of * 100); out.push(`<div class="hc"><span class="hl">Progress</span><b class="num">${esc(pr.value)} of ${esc(pr.of)}</b><span class="mut">${esc(pr.label || '')}</span><span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span></div>`); }
+  if (pr && +pr.of) { const pct = Math.max(0, Math.min(100, +pr.value / +pr.of * 100 || 0)); out.push(`<div class="hc"><span class="hl">Progress · ${Math.round(pct)}%</span><b class="num">${esc(pr.value)} of ${esc(pr.of)}</b><span class="mut">${esc(pr.label || '')}</span><span class="bar"><i style="width:${pct.toFixed(1)}%"></i></span></div>`); }
   if (h.best && h.best.text) out.push(`<button class="hc" ${h.best.eventId && R.by[h.best.eventId] ? `data-ev="${esc(h.best.eventId)}"` : 'disabled'}><span class="hl">Best so far</span><b>${esc(h.best.text)}</b>${h.best.note ? `<span class="mut">${esc(h.best.note)}</span>` : ''}</button>`);
   const sp = h.spend;
   if (sp && sp.usd != null) {
@@ -1222,7 +1275,7 @@ ${replacedBy ? `<div class="ed-sec"><b class="t">Replaced by</b><ul class="trail
 const MARK = { start: '▶', update: '·', success: '✓', breakthrough: '★', fail: '✕', blocked: '!', nudge: '◆', decision: '⬢', review: '△', spend: '$', sealed: '🔒' };
 let updRange = ls.get('updRange') || '2h';
 function sinceOf(R, r) {
-  const now = Date.now();
+  const now = clockNow();
   if (r === '2h') return now - 2 * H;
   if (r === 'today') { const k = fmt.dayKey(now); let t = now; for (const step of [9e5, 6e4, 1e3, 1]) while (fmt.dayKey(t - step) === k) t -= step; return t; }
   if (r === 'look') return look.at || R.start;
@@ -1230,7 +1283,7 @@ function sinceOf(R, r) {
 }
 function updateText(R, r) {
   const h = R.headline, from = sinceOf(R, r), L = [], prev = look.ids;
-  L.push(`${R.run.title} — update ${fmt.date(Date.now())} ${fmt.time(Date.now())}`, '');
+  L.push(`${R.run.title} — update ${fmt.date(clockNow())} ${fmt.time(clockNow())}`, '');
   if (h.status?.text) L.push(`Status: ${h.status.text}${h.status.note ? ' — ' + h.status.note : ''}`);
   if (h.progress && h.progress.of) L.push(`Progress: ${h.progress.value} of ${h.progress.of} ${h.progress.label || ''}`.trim());
   if (h.best?.text) L.push(`Best so far: ${h.best.text}${h.best.note ? ' (' + h.best.note + ')' : ''}`);
@@ -1334,13 +1387,15 @@ const VIEWS = [['live', 'Live'], ['detail', 'Detail'], ['story', 'Story']];
 let data = null, feedState = 'loading', lastGoodAt = null, lastText = null, theme = ls.get('theme') || 'auto';
 const views = cls => `<div class="${cls}" role="group" aria-label="View">${VIEWS.map(([id, l]) => `<button data-mv="${id}" aria-pressed="${state.view === id}">${ICON[id]}<span>${l}</span></button>`).join('')}</div>`;
 function freshness(R) {
+  if (frozen) return { cls: 'done', text: 'Snapshot', note: fmt.dayTime(clockNow()), short: fmt.time(clockNow()) };
+  if (!navigator.onLine) return { cls: 'stale', text: R ? 'Offline · last good copy' : 'Offline', note: 'waiting for connection', short: '' };
   if (feedState === 'bad') return { cls: 'stale', text: 'Feed unreadable', note: 'retrying', short: '' };
   if (feedState === 'stale') return { cls: 'stale', text: 'Last good copy' + (lastGoodAt ? ' ' + fmt.time(lastGoodAt) : ''), note: 'newest file unreadable', short: '' };
   if (!R) return { cls: 'stale', text: 'Loading…', note: '', short: '' };
   if (R.finished) return { cls: 'done', text: 'Finished', note: 'updated ' + fmt.dayTime(R.updated || R.end), short: fmt.dayTime(R.updated || R.end) };
-  const quiet = R.updated ? Date.now() - R.updated : 0;
+  const quiet = R.updated ? clockNow() - R.updated : 0;
   if (quiet > R.stale) return { cls: 'stale', text: 'No update for ' + fmt.dur(quiet), note: 'keeper stopped?', short: '' };
-  return { cls: 'live', text: 'Live', note: R.updated ? 'updated ' + fmt.ago(R.updated) : 'checked ' + fmt.time(Date.now()), short: R.updated ? fmt.time(R.updated) : '' };
+  return { cls: 'live', text: 'Live', note: R.updated ? 'updated ' + fmt.ago(R.updated) : 'checked ' + fmt.time(clockNow()), short: R.updated ? fmt.time(R.updated) : '' };
 }
 const livePill = R => { const f = freshness(R); return `<span class="pill ${f.cls}" id="feed" role="status"><i></i><span id="feedText">${esc(f.text)}<span class="mut num pn"> ${esc(f.note)}</span><span class="mut num ps"> ${esc(f.short)}</span></span></span>`; };
 function glance(R) {
@@ -1381,7 +1436,7 @@ function setView(v) {
 }
 function tick() {
   const p = $('.top .hp', app); if (p) p.innerHTML = livePill(state.R);
-  $$('[data-since]', app).forEach(n => { n.textContent = fmt.dur(Date.now() - +n.dataset.since); });
+  $$('[data-since]', app).forEach(n => { n.textContent = fmt.dur(clockNow() - +n.dataset.since); });
 }
 function show(next) {
   if (!data) {
@@ -1407,36 +1462,49 @@ function show(next) {
   }
 }
 function reclock() {
-  const f = document.activeElement;
-  if (!state.mounted || (f && f.closest && f.closest('.body') && /INPUT|SELECT|TEXTAREA/.test(f.tagName))) return tick();
-  state.R = prepare(data);
-  cur().refresh(state.R);
-  sheet.sync();
+  const R = state.R;
+  if (state.mounted && !R.finished) {
+    R.now = R.end = clockNow();
+    for (const e of R.running) e.endT = Math.max(e.t, R.end);
+    for (const group of [...R.agents.filter(l => l.running.length), ...R.models.filter(m => m.live)]) {
+      group.worked = union(group.starts.map(e => [e.t, e.endT]));
+    }
+    const count = R.quiet.length;
+    activity(R);
+    $$('.nact', app).forEach(n => { n.textContent = R.activeLanes.length; });
+    cur().onClock?.(count !== R.quiet.length);
+  }
   tick();
 }
 function candidate(text) {
   const d = normalize(JSON.parse(text));
   return [d, prepare(d)];
 }
-let loading = false;
+let request, retry = false;
 async function load() {
-  if (loading) return;
-  loading = true;
+  if (request) { retry = true; return; }
+  request = new AbortController();
+  const timeout = setTimeout(() => request.abort(), 15000);
   let changed = false, next = null;
   try {
-    const r = await fetch(FEED, { cache: 'no-cache' });
+    if (!navigator.onLine) throw new Error('offline');
+    const r = await fetch(FEED, { cache: 'no-cache', signal: request.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const text = await r.text();
-    if (text !== lastText || feedState !== 'ok') {
+    if (text !== lastText) {
       [data, next] = candidate(text); changed = true; lastText = text;
-      ls.set('last', text); ls.set('lastAt', String(Date.now()));
+      ls.set('last', text); ls.set('lastAt', String(clockNow()));
     }
-    lastGoodAt = Date.now(); feedState = 'ok';
+    lastGoodAt = clockNow(); feedState = 'ok';
   } catch (err) {
     feedState = data ? 'stale' : 'bad';
-    if (!data) { const cached = ls.get('last'); if (cached) { try { [data, next] = candidate(cached); lastGoodAt = +ls.get('lastAt') || null; feedState = 'stale'; changed = true; } catch {} } }
+    if (!data) { const cached = ls.get('last'); if (cached) { try { [data, next] = candidate(cached); lastText = cached; lastGoodAt = +ls.get('lastAt') || null; feedState = 'stale'; changed = true; } catch {} } }
     console.warn('[timeline] feed unreadable, keeping last good copy:', err.message);
-  } finally { loading = false; }
+  } finally {
+    clearTimeout(timeout);
+    request = null;
+    if (retry) { retry = false; queueMicrotask(load); }
+  }
   if (changed || !state.R) show(next); else if (feedState === 'ok' && !document.hidden) reclock(); else tick();
 }
 function stripPick(ev, d) {
@@ -1450,7 +1518,7 @@ function stripPick(ev, d) {
   if (d) $('.strip', app)?.focus();
 }
 function applyTheme() { if (theme === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', theme); }
-function markLooked() { if (data && feedState === 'ok') { ls.set('lookedAt', String(Date.now())); ls.set('seenIds', JSON.stringify([...new Set([...storedIds(), ...data.events.map(e => e.id)])])); } }
+function markLooked() { if (data && feedState === 'ok') { ls.set('lookedAt', String(clockNow())); ls.set('seenIds', JSON.stringify([...new Set([...storedIds(), ...data.events.map(e => e.id)])])); } }
 function boot() {
   applyTheme();
   const fit = () => { let top = false; try { top = window.top === window; } catch {} if (top) document.documentElement.style.setProperty('--app-h', innerHeight + 'px'); };
@@ -1501,18 +1569,29 @@ function boot() {
     if (ev.key !== 'Escape') return;
     const b = $('.updbox', app); if (b && !b.hidden) { b.hidden = true; b.innerHTML = ''; $('#updBtn')?.setAttribute('aria-expanded', 'false'); }
   });
+  if (frozen) {
+    data = normalize(frozen);
+    feedState = 'ok';
+    show();
+    return;
+  }
   addEventListener('pagehide', markLooked);
-  let lastLoad = Date.now(), lastInput = Date.now();
+  let lastLoad = clockNow(), lastInput = clockNow();
+  addEventListener('offline', () => { request?.abort(); tick(); });
+  addEventListener('online', () => {
+    lastLoad = 0;
+    if (!document.hidden) { lastLoad = clockNow(); load(); }
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return markLooked();
     tick();
-    if (Date.now() - lastLoad > 55e3) { lastLoad = Date.now(); load(); }
+    if (clockNow() - lastLoad > 55e3) { lastLoad = clockNow(); load(); }
   });
-  setInterval(() => { if (document.hidden || Date.now() - lastLoad < 55e3) return; lastLoad = Date.now(); load(); }, 5e3);
+  setInterval(() => { if (!navigator.onLine || document.hidden || clockNow() - lastLoad < 55e3) return; lastLoad = clockNow(); load(); }, 15e3);
   setInterval(() => { if (!document.hidden) tick(); }, 15e3);
-  const wake = () => { lastInput = Date.now(); document.documentElement.classList.remove('is-resting'); };
+  const wake = () => { lastInput = clockNow(); document.documentElement.classList.remove('is-resting'); };
   ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart'].forEach(t => addEventListener(t, wake, { passive: true, capture: true }));
-  setInterval(() => { if (Date.now() - lastInput > 120e3) document.documentElement.classList.add('is-resting'); }, 10e3);
+  setInterval(() => { if (clockNow() - lastInput > 120e3) document.documentElement.classList.add('is-resting'); }, 10e3);
   show();
   load();
 }
@@ -1537,7 +1616,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     ['own', 'Owner calls', e => e.kind === 'nudge'],
   ];
   const lensTest = () => LENSES.find(l => l[0] === S.lens)[2];
-  const visible = () => R.events.filter(e => lensTest()(e) && LT.match(e, S.f));
+  const visible = () => R.events.filter(lensTest()).filter(e => LT.match(e, S.f));
   const NOTABLE = new Set(['breakthrough', 'fail', 'blocked', 'nudge', 'review']);
   const notable = e => e.importance === 3 || e.open || NOTABLE.has(e.kind);
   /* long silences are capped so bursts get the room */
@@ -1609,12 +1688,44 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     $('.left').classList.toggle('pmap', S.pmap);
     $('.panes').classList.toggle('wide', S.wide);
   }
+  // Two rolling hours of observed beats. Only compare complete windows.
+  function pulse() {
+    const step = 600000, bins = Array.from({ length: 12 }, () => ({ count: 0, wins: 0 }));
+    let latest, failure;
+    for (let i = R.events.length - 1; i >= 0; i--) {
+      const e = R.events[i], age = R.now - e.t;
+      if (age >= 12 * step) break;
+      if (age < 0) continue;
+      const bin = bins[11 - Math.floor(age / step)];
+      bin.count++;
+      if (e.outcome === 'worked') { bin.wins++; latest ||= e; }
+      if (e.kind === 'fail') failure ||= e;
+    }
+    const count = xs => xs.reduce((n, x) => n + x.wins, 0);
+    const wins = count(bins.slice(6)), prev = count(bins.slice(0, 6));
+    const peak = Math.max(1, ...bins.map(x => x.count));
+    const chart = bins.map(x => `<i style="--total:${x.count / peak * 100}%;--wins:${x.wins / peak * 100}%"></i>`).join('');
+    const comparison = R.now - R.start >= 12 * step ? `vs ${prev} previous hour` : 'since ' + fmt.time(Math.max(R.start, R.now - 6 * step));
+    const quiet = R.quiet[0], focus = quiet?.signalEvent || R.asks[0] || failure || latest || R.running[0];
+    const link = quiet && !quiet.last ? `data-act="lane" data-id="${esc(quiet.id)}"` : focus ? `data-ev="${esc(focus.id)}"` : '';
+    const label = quiet ? `${esc(quiet.name)} · ${quiet.last ? 'quiet for ' : 'no beats for '}${fmt.dur(R.now - quiet.signal)}` :
+      focus ? `${focus.open ? 'Waiting' : focus.running ? 'Longest open' : focus.kind === 'fail' ? 'Recent setback' : 'Latest win'} · ${esc(focus.title)}` : '';
+    return `<section class="pulse" aria-label="Recent activity">
+      <div class="rhythm">
+        <div><b class="num">${wins}</b> ${wins === 1 ? 'win' : 'wins'} · ${R.finished ? 'final' : 'last'} hour<small>${comparison}</small></div>
+        <div><div class="hist" role="img" aria-label="Beats per ten minutes, oldest first: ${bins.map(x => x.count).join(', ')}">${chart}</div>
+          <small>2 h · all beats <strong>with wins</strong></small></div>
+      </div>
+      ${label ? `<button class="signal ${quiet || focus?.open || focus?.kind === 'fail' ? 'watch' : ''}" ${link}>
+        <span>${label}</span><b>${quiet ? R.quiet.length + ' quiet' : 'Open'} ↗</b></button>` : ''}
+    </section>`;
+  }
   function drawBody() {
     const b = $('.lbody');
     if (S.tab === 'now') {
-      const lanes = [...R.agents].sort((a, x) => (x.active - a.active) || (x.last ? x.last.t : 0) - (a.last ? a.last.t : 0));
+      const lanes = [...R.agents].sort((a, x) => (x.quiet - a.quiet) || (x.active - a.active) || (x.last ? x.last.t : 0) - (a.last ? a.last.t : 0));
       const human = R.lanes.filter(l => l.human);
-      b.innerHTML = `${LT.headCells(R)}<p class="cap2">${R.finished ? 'Every lane, its model and what it did.' : `Who is running what, on which model, and for how long. <b class="nact num">${R.activeLanes.length}</b> of ${R.agents.length} lanes active.`}</p>
+      b.innerHTML = `${pulse()}${LT.headCells(R)}<p class="cap2">${R.finished ? 'Every lane, its model and what it did.' : `<b class="nact num">${R.activeLanes.length}</b> of ${R.agents.length} lanes with recent activity or open work · quiet after ${fmt.dur(R.stale)}.`}</p>
         <ul class="lanes">${lanes.concat(human).map(l => {
         const on = S.f.lanes.has(l.id);
         const sub = l.human ? `${l.events.length} calls${l.last ? ', last ' + fmt.dayTime(l.last.t) : ''}`
@@ -1622,7 +1733,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
           : l.running.length ? `${l.running.length} running` : l.asks.length ? 'waiting on ' + esc(R.owner) : l.last ? `quiet since ${fmt.dayTime(l.last.t)}` : 'not started';
         return `<li class="${l.active ? 'on' : ''}">
           <button class="lane" data-act="lane" data-id="${esc(l.id)}" aria-pressed="${on}" title="Show only this lane in the stream">
-            <i class="dot"></i><b>${esc(l.name)}</b><span class="md">${esc(l.human ? 'owner' : LT.modelName(l.model || ''))}</span><span class="grow"></span><span class="sub num">${sub}</span></button>
+            <i class="dot"></i><b>${esc(l.name)}</b><span class="md">${esc(l.human ? 'owner' : LT.modelName(l.model || ''))}</span><span class="grow"></span><span class="sub num ${l.quiet ? 'silent' : ''}">${l.quiet ? 'Quiet · ' + LT.since(l.signal) : sub}</span></button>
           ${l.running.map(e => `<button class="runrow" data-ev="${esc(e.id)}">${glyph('start')}<span class="tt">${esc(e.title)}</span><span class="num el">${LT.since(e.t)}</span></button>`).join('')}
           ${l.asks.map(e => `<button class="runrow ask1" data-ev="${esc(e.id)}">${glyph('blocked')}<span class="tt">${esc(e.title)}</span><span class="num el">${LT.since(e.t)}</span></button>`).join('')}
         </li>`;
@@ -1676,8 +1787,9 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   }
   function drawList(keep) {
     const list = $('.list'), y = list.scrollTop;
-    const evs = visible(), ord = S.order === 'new' ? [...evs].reverse() : evs;
-    const counts = Object.fromEntries(LENSES.map(l => [l[0], R.events.filter(e => l[2](e) && LT.match(e, S.f)).length]));
+    const filtered = R.events.filter(e => LT.match(e, S.f));
+    const evs = filtered.filter(lensTest()), ord = S.order === 'new' ? [...evs].reverse() : evs;
+    const counts = Object.fromEntries(LENSES.map(([id, , test]) => [id, filtered.filter(test).length]));
     let h = `<li class="lens"><div class="chips">${LENSES.filter(l => l[0] === 'all' || counts[l[0]] || S.lens === l[0]).map(l => `<button class="chip" data-act="lens" data-id="${l[0]}" aria-pressed="${S.lens === l[0]}">${l[0] === 'own' ? esc(R.owner) + '’s calls' : l[1]}<span class="n">${counts[l[0]]}</span></button>`).join('')}</div></li>`;
     const nNew = evs.filter(e => LT.isNew(e)).length;
     let ch = null, seenDone = false;
@@ -1726,7 +1838,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     });
     const placed = [], fits = (x, w) => x - w / 2 > 2 && x + w / 2 < W - 2 && placed.every(q => Math.abs(q[0] - x) > (q[1] + w) / 2 + 10);
     const label = (x, text, cls, anchor) => { const w = text.length * 6; if (!fits(anchor === 'end' ? x - w / 2 : x, w)) return false; placed.push([anchor === 'end' ? x - w / 2 : x, w]); s += `<text class="${cls}" x="${x.toFixed(1)}" y="${H - 6}" text-anchor="${anchor || 'middle'}">${text}</text>`; return true; };
-    if (!R.finished) label(sx(R.now) - 4, 'now ' + fmt.time(R.now), 'nowt', 'end');
+    if (!R.finished) label(sx(R.now) - 4, (frozen ? 'as of ' : 'now ') + fmt.time(R.now), 'nowt', 'end');
     let lastDay = null;
     const step = fit ? 3 * 36e5 : 36e5;
     for (let t = Math.ceil(scale.t0 / step) * step; t <= scale.t1; t += step) {
@@ -1741,7 +1853,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     });
     if (R.seen > scale.t0 && R.seen < scale.t1) { const x = sx(R.seen); s += `<line class="seenl" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${top}" y2="${H - ax}"/>`; }
     s += `<rect class="win" x="0" y="${top}" width="0" height="${H - top - ax}" rx="3"/>`;
-    const pos = {}, drawn = new Set();
+    const pos = Object.create(null), drawn = new Set();
     lanes.forEach((l, li) => {
       const cy = top + li * rh + rh / 2;
       l.events.forEach(e => {
@@ -1793,6 +1905,13 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   const LEG = [['breakthrough', 'Breakthrough'], ['success', 'Landed'], ['blocked', 'Needs you'], ['fail', 'Dead end'], ['nudge', 'Owner call'], ['review', 'Review'], ['decision', 'Decision']];
   function peek(e, hover) {
     const p = $('.peek'); if (!p) return;
+    if (!e && phoneMq.matches && (R.headline.progress?.of || R.quiet.length)) {
+      const pr = R.headline.progress;
+      p.innerHTML = `<button class="quick" data-act="quick">
+        <b>${pr?.of ? esc(pr.value) + ' / ' + esc(pr.of) + ' ' + esc(pr.label || '') : R.running.length + ' running'}</b>
+        <span>${R.quiet.length ? R.quiet.length + ' quiet' : 'Activity'} ↗</span></button>`;
+      return;
+    }
     if (!e) {
       p.innerHTML = `<div class="legend">${LEG.filter(([k]) => R.events.some(x => x.kind === k)).map(([k, l]) => `<span><i class="lg g-${k} ${k === 'blocked' ? 'sqr' : ''}"></i>${esc(k === 'nudge' ? R.owner + ' call' : l)}</span>`).join('')}<span><i class="lg bar"></i>Working</span>${R.finished ? '' : '<span><i class="lg nw"></i>Now</span>'}</div>`;
       return;
@@ -1823,7 +1942,17 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       const list = $('.list'), win = $('.win'); if (!list || !win || !geo) return;
       const a = list.scrollTop, b = a + list.clientHeight;
       let t0 = Infinity, t1 = -Infinity;
-      rows.forEach(r => { const y = r.parentNode.offsetTop; if (y + r.offsetHeight > a && y < b) { const t = +r.dataset.t; if (t < t0) t0 = t; if (t > t1) t1 = t; } });
+      // Rows stay in document order even when sorted newest first.
+      let lo = 0, hi = rows.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1, row = rows[mid];
+        if (row.parentNode.offsetTop + row.offsetHeight <= a) lo = mid + 1;
+        else hi = mid;
+      }
+      for (let i = lo; i < rows.length && rows[i].parentNode.offsetTop < b; i++) {
+        const t = +rows[i].dataset.t;
+        t0 = Math.min(t0, t); t1 = Math.max(t1, t);
+      }
       if (t0 === Infinity) { win.setAttribute('width', 0); return; }
       const x0 = geo.sx(t0) - 6, x1 = geo.sx(t1) + 6;
       win.setAttribute('x', x0.toFixed(1)); win.setAttribute('width', (x1 - x0).toFixed(1));
@@ -1870,7 +1999,8 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   }
   function onAct(a, t) {
     if (a === 'collapse') return setClosed(!S.closed);
-    if (a === 'tab') { if (t.dataset.tab === 'map') S.pmap = true; else { S.pmap = false; S.tab = t.dataset.tab; drawBody(); } S.wide = false; drawTabs(); drawStreamHead(); if (S.pmap) drawRibbon(); return; }
+    if (a === 'quick') return onAct('tab', $('.ltabs [data-tab=now]'));
+    if (a === 'tab') { if (phoneMq.matches) $('.left').scrollTop = 0; if (t.dataset.tab === 'map') S.pmap = true; else { S.pmap = false; S.tab = t.dataset.tab; drawBody(); } S.wide = false; drawTabs(); drawStreamHead(); if (S.pmap) { scale = buildScale(); drawRibbon(); } return; }
     if (a === 'zoom') { const box = $('.rib-s'), c = (box.scrollLeft + box.clientWidth / 2) / geo.W; S.zoom = +t.dataset.z; drawRibbon(); box.scrollLeft = c * geo.W - box.clientWidth / 2; return; }
     if (a === 'order') { S.order = t.dataset.o; LT.ls.set('order', S.order); drawStreamHead(); drawList(); if (S.tab === 'chapters') drawBody(); return; }
     if (a === 'lens') { S.lens = t.dataset.id; drawList(); drawRibbon(); return; }
@@ -1880,7 +2010,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     if (a === 'flane' || a === 'lane') { const s = S.f.lanes; s.has(t.dataset.id) ? s.delete(t.dataset.id) : s.add(t.dataset.id); return refilter(); }
     if (a === 'fkind') { const s = S.f.kinds; s.has(t.dataset.id) ? s.delete(t.dataset.id) : s.add(t.dataset.id); return refilter(); }
     if (a === 'chap') { S.f.chapter = S.f.chapter === t.dataset.id ? '' : t.dataset.id; LT.markChapter(S.f.chapter); return refilter(); }
-    if (a === 'seen') { LT.markSeen(); LT.toast('Marked as seen up to ' + fmt.dayTime(Date.now())); if (S.lens === 'new') S.lens = 'all'; drawList(); drawRibbon(); return; }
+    if (a === 'seen') { LT.markSeen(); LT.toast('Marked as seen up to ' + fmt.dayTime(clockNow())); if (S.lens === 'new') S.lens = 'all'; drawList(); drawRibbon(); return; }
     if (a === 'split') { S.wide = !S.wide; S.askMin = S.wide; drawAsk(); drawTabs(); drawStreamHead(); if (!S.wide) drawRibbon(); return; }
     if (a === 'askmin') { S.askMin = !S.askMin; drawAsk(); drawRibbon(); return; }
   }
@@ -1888,7 +2018,26 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   let rz;
   addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (live()) { drawTabs(); drawRibbon(); } }, 120); });
   phoneMq.addEventListener('change', () => { if (live()) { drawTabs(); drawRibbon(true); } });
-  LT.register('live', { render, refresh, onAct, chapter, onEvent: id => { select(id, false); LT.sheet.event(id); }, onShow: e => { if (e) select(e.id, false); } });
+  function onClock(changed) {
+    if (changed && S.tab === 'now') {
+      const body = $('.lbody'), y = body.scrollTop;
+      const focused = body.contains(document.activeElement) ? document.activeElement.closest('button') : null;
+      drawBody();
+      if (focused) {
+        const same = [...body.querySelectorAll('button')].find(b =>
+          ['act', 'id', 'ev'].every(key => b.dataset[key] === focused.dataset[key]));
+        (same || body.querySelector('.signal, .lane'))?.focus({ preventScroll: true });
+      }
+      body.scrollTop = y;
+    } else if ($('.pulse')) {
+      const card = $('.pulse');
+      if (!card.contains(document.activeElement)) card.outerHTML = pulse();
+    }
+    if ((!phoneMq.matches || S.pmap) && !document.activeElement.closest('.mapbox')) {
+      scale = buildScale(); drawRibbon();
+    }
+  }
+  LT.register('live', { render, refresh, onClock, onAct, chapter, onEvent: id => { select(id, false); LT.sheet.event(id); }, onShow: e => { if (e) select(e.id, false); } });
 })();
 (() => {
   const { $, esc, ICON, glyph, fmt } = LT;
@@ -1931,7 +2080,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       <div class="sech st">By outcome</div>
       ${item('o:worked', 'Landed', { icon: glyph('success') })}${item('o:failed', 'Dead ends', { icon: glyph('fail') })}${item('o:finding', 'Review findings', { icon: glyph('review') })}
       ${item('o:asked', 'Asks', { icon: glyph('blocked') })}${item('o:own', R.owner + '’s calls', { icon: glyph('nudge') })}${item('o:dec', 'Decisions', { icon: glyph('decision') })}
-      ${sec('lanes', 'By lane', R.lanes.map(l => item('l:' + l.id, l.name, { sub: l.human ? 'owner' : LT.modelName(l.model || ''), n: l.events.length, icon: `<i class="dot ${l.active ? 'on' : ''}"></i>` })).join(''), R.lanes.length)}
+      ${sec('lanes', 'By lane', R.lanes.map(l => item('l:' + l.id, l.name, { sub: l.human ? 'owner' : LT.modelName(l.model || ''), n: l.events.length, icon: `<i data-activity="${esc(l.id)}" class="dot ${l.active ? 'on' : ''}"></i>` })).join(''), R.lanes.length)}
       ${sec('models', 'By model', R.models.map(m => item('m:' + m.name.toLowerCase(), m.name, { sub: m.lanes.map(l => l.short).join(', '), n: m.events.length })).join(''), R.models.length)}
       ${sec('chapters', 'By chapter', [...R.chapters].reverse().map(c => item('c:' + c.id, `${c.n}. ${c.title}`, { n: c.events.length })).join(''), R.chapters.length)}
       <div class="sech st">Cause and effect</div>
@@ -1974,7 +2123,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     const cell = S.cell;
     let h = `<div class="mx" style="grid-template-columns:auto repeat(${R.chapters.length},minmax(0,1fr))" data-act="cell" role="group" aria-label="Lanes by chapters. Tap a cell to see its beats." tabindex="0"><span></span>${R.chapters.map(c => `<span class="mh num ${cell && cell.c === c.id ? 'on' : ''}">${c.n}</span>`).join('')}`;
     R.lanes.forEach(l => {
-      h += `<span class="ml ${cell && cell.l === l.id ? 'on' : ''}">${l.active ? '<i class="dot on"></i>' : ''}${esc(l.short)}<span class="mm">${esc(l.human ? 'owner' : LT.modelName(l.model || ''))}</span></span>`;
+      h += `<span class="ml ${cell && cell.l === l.id ? 'on' : ''}"><i class="dot on" data-activity="${esc(l.id)}" ${l.active ? '' : 'hidden'}></i>${esc(l.short)}<span class="mm">${esc(l.human ? 'owner' : LT.modelName(l.model || ''))}</span></span>`;
       R.chapters.forEach(c => {
         const es = l.events.filter(e => e.C === c), k = es.length, star = es.some(e => e.kind === 'breakthrough'), bad = es.some(e => e.kind === 'fail' || e.kind === 'blocked');
         h += `<span class="mc2 ${cell && cell.l === l.id && cell.c === c.id ? 'sel' : ''}" data-l="${esc(l.id)}" data-c="${esc(c.id)}"><i style="opacity:${k ? (.22 + .78 * k / mx).toFixed(2) : 0}"></i>${star ? '<b class="st1"></b>' : ''}${bad ? '<b class="st2"></b>' : ''}</span>`;
@@ -2001,7 +2150,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
         ${news.length ? `<div class="sn"><b class="num big">${news.length}</b><span>new beats</span><span class="tally">${LT.tally(cnt)}</span><span class="grow"></span><button class="btn" data-act="view" data-id="new">Read them</button><button class="btn" data-act="seen">Mark all seen</button></div>
           <ul class="mini">${top.map(e => `<li><button data-ev="${esc(e.id)}">${glyph(e.kind)}<span class="tt">${esc(e.title)}</span><span class="tm num">${fmt.dayTime(e.t)}</span></button></li>`).join('')}</ul>` : '<p class="mut">Nothing new. You are up to date.</p>'}
       </section>
-      ${R.finished ? '' : `<section class="card"><div class="ch2"><h2>Running now</h2><span class="mut">${R.activeLanes.length} of ${R.agents.length} lanes active</span></div>
+      ${R.finished ? '' : `<section class="card"><div class="ch2"><h2>Running now</h2><span class="mut"><span class="nact">${R.activeLanes.length}</span> of ${R.agents.length} lanes active</span></div>
         <ul class="mini">${R.running.map(e => `<li><button data-ev="${esc(e.id)}">${glyph('start')}<span class="tt">${esc(e.title)}<span class="mut"> ${esc(e.L.name)}${e.model ? ', ' + esc(LT.modelName(e.model)) : ''}</span></span><span class="tm num">${LT.since(e.t)}</span></button></li>`).join('') || '<li class="mut pad">No lane has an open start.</li>'}</ul></section>`}
       <section class="card"><div class="ch2"><h2>Who worked when</h2><span class="mut">${R.agents.length} lanes on ${R.models.length} models, ${R.chapters.length} chapters</span></div>${matrix()}</section>
       <section class="card"><div class="ch2"><h2>Chapters</h2><span class="mut">newest first</span></div>
@@ -2035,7 +2184,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   }
   function setSince() {
     const v = S.since;
-    LT.setSince(v === 'visit' ? null : v === 'ch' ? (R.chapterNow ? R.chapterNow.first - 1 : null) : Date.now() - +v * 36e5);
+    LT.setSince(v === 'visit' ? null : v === 'ch' ? (R.chapterNow ? R.chapterNow.first - 1 : null) : clockNow() - +v * 36e5);
   }
   function qbar() {
     const nNew = count('new');
@@ -2087,7 +2236,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     if (a === 'sec') { S.openSec.has(id) ? S.openSec.delete(id) : S.openSec.add(id); if (id === 'ovch') read(); else sidebar(); return; }
     if (a === 'order') { S.order = t.dataset.o; LT.ls.set('order', S.order); return list(); }
     if (a === 'clear') { S.q = ''; S.imp = 0; return list(); }
-    if (a === 'seen') { LT.markSeen(); S.since = 'visit'; LT.toast('Marked as seen up to ' + fmt.dayTime(Date.now())); if (S.view === 'new') S.view = R.asks.length ? 'ask' : 'key'; return paint(); }
+    if (a === 'seen') { LT.markSeen(); S.since = 'visit'; LT.toast('Marked as seen up to ' + fmt.dayTime(clockNow())); if (S.view === 'new') S.view = R.asks.length ? 'ask' : 'key'; return paint(); }
     if (a === 'step') { const i = shown.findIndex(e => e.id === S.sel) + +t.dataset.d; if (shown[i]) select(shown[i].id); return; }
     if (a === 'cell') { const c = ev.target.closest('.mc2'); if (c) { S.cell = { l: c.dataset.l, c: c.dataset.c }; read(); } return; }
   }
@@ -2102,7 +2251,15 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   });
   phoneMq.addEventListener('change', () => on() && paint());
   narrowMq.addEventListener('change', () => on() && paint());
-  LT.register('detail', { render, refresh, onAct, chapter, onEvent: id => select(id) });
+  function onClock() {
+    const active = new Set(R.activeLanes.map(l => l.id));
+    for (const dot of document.querySelectorAll('[data-activity]')) {
+      const on = active.has(dot.dataset.activity);
+      if (dot.closest('.ml')) dot.hidden = !on;
+      else dot.classList.toggle('on', on);
+    }
+  }
+  LT.register('detail', { render, refresh, onClock, onAct, chapter, onEvent: id => select(id) });
 })();
 (() => {
   const { $, esc, ICON, glyph, fmt } = LT;
@@ -2115,7 +2272,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     return `<div class="beat i${e.importance} ${open ? 'open' : ''}" id="b-${esc(e.id)}" data-beat="${esc(e.id)}">
       <button class="bh" data-act="beat" data-id="${esc(e.id)}" aria-expanded="${open}">
         ${glyph(e.kind)}<span class="bb"><span class="bt">${esc(e.title)}</span>
-        <span class="bs">${esc(o.line || e.summary)}</span>
+        <span class="bs">${e.open && S.tab === 'out' ? 'Open for ' + LT.since(e.t) + '. ' : ''}${esc(o.line ?? e.summary)}</span>
         ${cause && !open ? `<span class="bc">came from: ${esc(cause.title)}</span>` : ''}</span>
         <span class="bm num"><span>${esc(e.L.short)}</span><span>${fmt.dayTime(e.t)}</span></span>
       </button>
@@ -2175,9 +2332,9 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     const asks = R.events.filter(e => e.kind === 'blocked'), answered = asks.filter(a => a.waited != null);
     const strip = R.images.slice(-12);
     const multi = fmt.dayKey(R.start) !== fmt.dayKey(R.end);
-    const eyebrow = run.eyebrow || `${fmt.date(R.start)}${multi ? ' – ' + fmt.date(R.end) : ''} · ${R.finished ? 'finished' : 'live'}`;
+    const eyebrow = run.eyebrow || `${fmt.date(R.start)}${multi ? ' – ' + fmt.date(R.end) : ''} · ${R.finished ? 'finished' : frozen ? 'snapshot' : 'live'}`;
     const facts = [
-      [fmt.dur(R.end - R.start), R.finished ? `from ${fmt.dayTime(R.start)} to ${fmt.dayTime(R.end)}` : `so far, since ${fmt.dayTime(R.start)}`],
+      [R.finished ? fmt.dur(R.end - R.start) : LT.since(R.start), R.finished ? `from ${fmt.dayTime(R.start)} to ${fmt.dayTime(R.end)}` : `so far, since ${fmt.dayTime(R.start)}`],
       [R.events.length, `beats in ${R.chapters.length} chapters`],
       [bt, 'breakthroughs'], [fl, 'dead ends'],
       [asks.length, `asks for ${esc(R.owner)}${answered.length ? ', answered in ' + answered.map(a => fmt.dur(a.waited)).join(' and ') : ''}`],
@@ -2192,7 +2349,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       <div class="hero">
         <div class="hero-l">
           ${R.asks.map(a => LT.askCard(a, R)).join('')}
-          ${R.running.length ? `<section class="nowbox"><h2>Running now</h2><span class="mut hsub">${R.activeLanes.length} of ${R.agents.length} lanes active</span>${R.running.map(e => `<button class="nowrow" data-act="reveal" data-id="${esc(e.id)}">${glyph('start')}<span class="tt">${esc(e.title)}</span><span class="mut num">${esc(e.L.name)}${e.model ? ', ' + esc(LT.modelName(e.model)) : ''}, ${LT.since(e.t)}</span></button>`).join('')}</section>` : ''}
+          ${R.running.length ? `<section class="nowbox"><h2>Running now</h2><span class="mut hsub"><span class="nact">${R.activeLanes.length}</span> of ${R.agents.length} lanes active</span>${R.running.map(e => `<button class="nowrow" data-act="reveal" data-id="${esc(e.id)}">${glyph('start')}<span class="tt">${esc(e.title)}</span><span class="mut num">${esc(e.L.name)}${e.model ? ', ' + esc(LT.modelName(e.model)) : ''}, ${LT.since(e.t)}</span></button>`).join('')}</section>` : ''}
           ${R.digest.length || R.digestLine ? `<section class="digest"><h2>${R.finished ? 'What happened' : 'The story so far'}</h2>
             ${R.digest.length ? R.digest.map(d => `<p>${esc(d)}</p>`).join('') : `<p class="dl1">${esc(R.digestLine)}</p>`}</section>` : ''}
           <dl class="facts">${facts.map(f => `<div><dt class="num">${f[0]}</dt><dd>${f[1]}</dd></div>`).join('')}</dl>
@@ -2294,7 +2451,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     return `<div class="outs">
       ${col('o1', 'success', 'Landed', 'Milestones that met their bar, newest first.', landed, e => e.why || e.summary)}
       ${col('o2', 'fail', 'Dead ends', 'What failed, and what it taught.', fails, e => e.why || e.summary)}
-      ${col('o3', 'blocked', `Waited on ${esc(R.owner)}`, 'Every ask, and how long it stood.', asks, e => (e.open ? `Open for ${fmt.dur(Date.now() - e.t)}. ` : e.waited != null ? `Answered after ${fmt.dur(e.waited)}: ${e.answer.title}. ` : 'Cleared. ') + (e.ask || ''))}
+      ${col('o3', 'blocked', `Waited on ${esc(R.owner)}`, 'Every ask, and how long it stood.', asks, e => (e.open ? '' : e.waited != null ? `Answered after ${fmt.dur(e.waited)}: ${e.answer.title}. ` : 'Cleared. ') + (e.ask || ''))}
       ${col('o4', 'review', 'Reviewers pushed back', 'Findings from reviewers and playtests, newest first.', revs)}
     </div>`;
   }
@@ -2317,10 +2474,12 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       <span class="mut">The strip shows where in the ${R.chapters.length} chapters each one worked.</span></div>
       <div class="ltab">${rowsOf.map(r => {
         const wins = r.events.filter(e => e.outcome === 'worked').length, fl = r.events.filter(e => e.kind === 'fail').length, open = S.more.has(r.id);
+        const work = !R.finished && r.starts.some(e => e.running)
+          ? `<span data-work="${esc(r.id)}">${fmt.dur(r.worked)}</span>` : r.worked > 6e4 ? fmt.dur(r.worked) : '';
         return `<div class="lrow ${open ? 'open' : ''}" data-row="${esc(r.id)}"><button class="lh" data-act="more" data-id="${esc(r.id)}" aria-expanded="${open}">
           <span class="ln"><b>${r.active ? '<i class="dot"></i>' : ''}${esc(r.name)}</b><span class="mut">${esc(r.sub)}</span></span>
           <span class="heat" aria-hidden="true">${R.chapters.map(c => { const k = r.events.filter(e => e.C === c).length; return `<i style="opacity:${k ? (.25 + .75 * k / mx).toFixed(2) : 0}"></i>`; }).join('')}</span>
-          <span class="lst num"><b>${r.events.length}</b> beats</span><span class="lst num"><b>${wins}</b> landed</span><span class="lst num"><b>${fl}</b> dead ends</span><span class="lst num"><b>${r.starts.length}</b> start${r.starts.length === 1 ? '' : 's'}${r.worked > 6e4 ? ', <b>' + fmt.dur(r.worked) + '</b>' : ''}</span>
+          <span class="lst num"><b>${r.events.length}</b> beats</span><span class="lst num"><b>${wins}</b> landed</span><span class="lst num"><b>${fl}</b> dead ends</span><span class="lst num"><b>${r.starts.length}</b> start${r.starts.length === 1 ? '' : 's'}${work ? ', <b>' + work + '</b>' : ''}</span>
           <span class="chev">${open ? ICON.up : ICON.down}</span></button>
           ${open ? `<div class="lb">${r.t3 ? `<p><a class="t3link" href="${esc(r.t3)}">Open the lane in T3</a></p>` : ''}${r.what ? `<p class="mut">${r.what}</p>` : ''}${r.keys.length ? r.keys.map(e => beat(e)).join('') : '<p class="mut">No milestones here; the lane did supporting work.</p>'}</div>` : ''}</div>`;
       }).join('')}</div>`;
@@ -2363,7 +2522,14 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     if (a === 'chstep') return step(+t.dataset.d);
   }
   let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => on() && arc(), 120); });
-  LT.register('story', { render, refresh, onAct, onEvent: id => reveal(id) });
+  function onClock() {
+    const work = new Map([...R.agents.map(l => ['l:' + l.id, l.worked]), ...R.models.map(m => ['m:' + m.name, m.worked])]);
+    for (const span of document.querySelectorAll('[data-work]')) {
+      const value = fmt.dur(work.get(span.dataset.work));
+      if (span.textContent !== value) span.textContent = value;
+    }
+  }
+  LT.register('story', { render, refresh, onClock, onAct, onEvent: id => reveal(id) });
 })();
 LT.boot();
 </script>

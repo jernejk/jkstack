@@ -88,10 +88,12 @@ def main():
         sys.exit(f"{live / 'events.json'} exists; use --upgrade to refresh the page and scripts, or --force to start over")
     (live / "keeper").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(SKILL / "assets/timeline.html", page)
-    for s in SCRIPTS:
+    for s in [*SCRIPTS, "export.py"]:
         shutil.copyfile(SKILL / "scripts" / s, live / s)
     shutil.copyfile(SKILL / "references/schema.md", live / "SCHEMA.md")
     shutil.copyfile(SKILL / "references/lead-log.md", live / "LOG-TAGS.md")
+    brief = (SKILL / "references/keeper-brief.md").read_text(encoding="utf-8")
+    (live / "KEEPER.md").write_text(brief.replace("](lead-log.md)", "](LOG-TAGS.md)"), encoding="utf-8")
     t3_run, thread = t3_detect(a)
     if a.upgrade and exists:
         print(f"upgraded {page} and {live}/ scripts; events and config untouched")
@@ -154,6 +156,7 @@ def main():
         f"# live/\n\nFeed for **`../{a.page}`** — {a.title}.\n\n"
         "- `events.json` is the only file the page reads; it reloads every 60 s.\n"
         "- Change it only through `python3 live/patch.py` (patch JSON on stdin), which validates and installs atomically.\n"
+        "- `KEEPER.md` has the keeper cycle. `python3 live/export.py story.html` creates an offline text snapshot. Review it before sharing.\n"
         "- `collect.py` prints what changed in the sources since the last pass; `brief.py` writes a progress update.\n"
         "- `SCHEMA.md` has the fields, kinds, style guide and worked examples. `keeper/config.json` lists sources, spend and the deny list.\n")
     sys.dont_write_bytecode = True
