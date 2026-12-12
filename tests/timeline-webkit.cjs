@@ -96,7 +96,11 @@ async function exercise(browser, offline) {
   assert.ok(await el('.lbody').evaluate(n => n.clientHeight >= n.querySelector('.pulse').offsetHeight));
   await capture('now');
   await tap('.signal');
+  await resize(landscape);
+  await resize(folded);
   await tap('.sheet .x');
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.signal')), true);
+  assert.ok(await el('.lbody').isVisible());
   await tap('[data-tab=measures]');
   assert.match(await el('.lbody').innerText(), /70 pp/);
   await tap('[data-tab=latest]');
@@ -155,6 +159,11 @@ async function exercise(browser, offline) {
     }), 'open beat lost on resize to ' + size);
     await capture('reader-' + size.join('x'));
   }
+  // Keep the chart visible even when the open beat is below the viewport.
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.waitForTimeout(180);
+  await resize(landscape);
+  assert.ok(await el('.arcbox').evaluate(n => n.getBoundingClientRect().bottom > 56));
   await tap('.tabs [data-id=meas]');
   await el('.view .spark').first().waitFor();
   await capture('measures');

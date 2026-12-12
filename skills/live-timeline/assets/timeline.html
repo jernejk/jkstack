@@ -2061,7 +2061,15 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (live()) drawRibbon(); }, 120); });
   for (const mq of [phoneMq, shortMq]) mq.addEventListener('change', () => {
     if (!live()) return;
-    if (shortMq.matches && (S.wide || S.fopen || LT.sheet.stack.length)) S.latest = true;
+    if (shortMq.matches) {
+      const origin = LT.sheet.stack.length && LT.sheet.focus;
+      if (origin && origin.closest('.lbody, .mapbox')) {
+        S.latest = false;
+        S.pmap = !!origin.closest('.mapbox');
+      } else if (S.wide || S.fopen || (origin && origin.closest('.list, .stream'))) {
+        S.latest = true;
+      }
+    }
     drawTabs();
   });
   function onClock(changed) {
@@ -2594,8 +2602,14 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   let place, rz;
   function rememberPlace() {
     if (!on() || rz) return;
-    const node = $('.beat.open') || $('.arcbox'), rect = node.getBoundingClientRect();
-    place = rect.bottom > 56 && rect.top < innerHeight - 56 ? { node, top: rect.top } : null;
+    place = null;
+    for (const node of [$('.beat.open'), $('.arcbox')]) {
+      if (!node) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom <= 56 || rect.top >= innerHeight - 56) continue;
+      place = { beat: node.dataset.beat, top: rect.top };
+      break;
+    }
   }
   addEventListener('scroll', rememberPlace, { passive: true });
   addEventListener('resize', () => {
@@ -2604,7 +2618,14 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       rz = null;
       if (!on()) return;
       arc();
-      if (place?.node.isConnected) scrollBy(0, place.node.getBoundingClientRect().top - Math.min(place.top, innerHeight / 2));
+      if (place) {
+        const node = place.beat ? document.getElementById('b-' + place.beat) : $('.arcbox');
+        if (node) {
+          const rect = node.getBoundingClientRect();
+          const top = Math.max(112 - rect.height, Math.min(place.top, innerHeight / 2));
+          scrollBy(0, rect.top - top);
+        }
+      }
       rememberPlace();
     }, 120);
   });
