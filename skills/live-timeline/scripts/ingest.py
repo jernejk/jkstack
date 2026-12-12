@@ -440,7 +440,7 @@ def render(label, patch, unparsed, notes):
         if e["ref"] in meta.get("snaps", {}):
             tail += f"  [snap: {clip(meta['snaps'][e['ref']], 90)}]  ← run the snapshot command, add its images via fill"
         who = e["lane"] + (f"/{e['model']}" if e.get("model") else "")
-        out.append(f"  {e['ref']} {stamp} {who} {kind}{imp} · {clip(e['summary'], 160)}{tail}")
+        out.append(f"  {e['ref']} {stamp} {who} {kind}{imp} · {e.get('title', '')} — {clip(e['summary'], 160)}{tail}")
     edits = []
     for key, ch in (patch.get("edit") or {}).items():
         src = (meta.get("src") or {}).get(key)

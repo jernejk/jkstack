@@ -32,7 +32,7 @@ Folder: `<absolute work folder>`. Run every command from there. Feed: `live/even
    - `[from @d1]` or `[from e120]` means the link is already in the draft. Check the match against the closure line. If ambiguous, leave the start open and use the source to resolve it before installing. A pending draft can be reviewed again with `collect.py`.
    - `causedBy`: only from an outcome (result, fail, review, breakthrough) to the start or nudge it came from, using ids from `recent.py` (or `@d2` for a beat in the same draft). Leave it out when nothing earlier caused it. Never chain a beat to the one before it.
    - Optional: a shorter `summary`, a `why` on importance-3 beats, `{"skip": true}` for a line that isn't worth a beat.
-   - A `[snap: …]` beat: use only an approved snapshot command and target and add the `images` it prints to that beat's fill. If it prints `FAIL`, leave the beat without images.
+   - A `[snap: …]` beat: look up the snapshot command and target meanings in the lead log header. Use only an approved command and target and add the `images` it prints to that beat's fill. If it prints `FAIL`, leave the beat without images.
    - Lines under `UNPARSED` go in the same patch as ordinary `events` (see `live/SCHEMA.md` only if you need a field you don't know).
 3. Other sources (reports, T3 thread activity) become one event each when they say something new. A reviewer's report becomes one `review` event on its lane with up to five `detail` bullets.
 4. If `collect.py` flags the status as old, add `headline.status` to the patch, corrected or unchanged.
