@@ -1,0 +1,58 @@
+{
+  "run": {"title": "The missing sky", "start": "2026-08-10T01:00:00+00:00", "done": true},
+  "headline": {"status": {"tone": "done", "text": "One sweep checked"}},
+  "lanes": {"main": "done", "owner": "done"},
+  "chapters": [
+    {"ref": "gap", "title": "The gap", "keyBeats": ["@sweep", "@gapFound"]},
+    {"ref": "clue", "title": "The seam", "keyBeats": ["@plates", "@north", "@wrap"]},
+    {"ref": "return", "title": "The replay", "keyBeats": ["@whole", "@limit"]}
+  ],
+  "events": [
+    {
+      "ref": "sweep", "chapter": "@gap", "time": "2026-08-10T01:00:00+00:00", "lane": "main",
+      "kind": "start", "state": "done", "end": "2026-08-10T01:06:00+00:00", "importance": 2,
+      "title": "One sweep. Twelve tiles.",
+      "summary": "The telescope photographed a full circle of sky."
+    },
+    {
+      "ref": "gapFound", "chapter": "@gap", "time": "2026-08-10T01:06:00+00:00", "lane": "main",
+      "kind": "fail", "importance": 3, "causedBy": ["@sweep"],
+      "title": "Three tiles went dark",
+      "summary": "The gap opened where the sweep crossed north."
+    },
+    {
+      "ref": "plates", "chapter": "@clue", "time": "2026-08-10T01:11:00+00:00", "lane": "main",
+      "kind": "review", "importance": 2, "causedBy": ["@gapFound"],
+      "title": "Every file opened",
+      "summary": "The missing stars were still in the original exposures."
+    },
+    {
+      "ref": "north", "chapter": "@clue", "time": "2026-08-10T01:18:00+00:00", "lane": "main",
+      "kind": "breakthrough", "importance": 3, "causedBy": ["@plates"],
+      "title": "North had two names",
+      "summary": "The stitcher treated 0° and 360° as different directions."
+    },
+    {
+      "ref": "wrap", "chapter": "@clue", "time": "2026-08-10T01:24:00+00:00", "lane": "main",
+      "kind": "decision", "importance": 3, "causedBy": ["@north"],
+      "title": "Give north one address",
+      "summary": "Wrap each angle into a single turn before joining the tiles."
+    },
+    {
+      "ref": "whole", "chapter": "@return", "time": "2026-08-10T01:35:00+00:00", "lane": "main",
+      "kind": "success", "importance": 3, "causedBy": ["@wrap", "@plates"],
+      "title": "The gap closed",
+      "summary": "The same twelve files made one continuous panorama."
+    },
+    {
+      "ref": "limit", "chapter": "@return", "time": "2026-08-10T01:40:00+00:00", "lane": "main",
+      "kind": "update", "importance": 2,
+      "title": "One night so far",
+      "summary": "The next test needs a sweep from a different night."
+    }
+  ],
+  "metrics": [
+    {"event": "@gapFound", "name": "Tiles in the panorama", "value": 9, "of": 12},
+    {"event": "@whole", "name": "Tiles in the panorama", "value": 12, "of": 12}
+  ]
+}

@@ -11,7 +11,9 @@ Four skills are included, the two required ones and two optional additions, plus
 | demo-video (blueprint) | Evidence-first short films: claim tables, on-screen evidence labels, phone-readable pacing, and staged review. | 37749 |
 | babysit-pr (blueprint) | A token-free watcher contract, a human scrutiny gate, conflicts fixed within ownership rules, and stale approvals judged by the base branch's rules and the change since sign-off. | 29916 |
 
-All optional additions are below 60 KB. The required timeline is the exception: its self-contained HTML page alone is about 73 KB. It has no external JavaScript or CSS dependency.
+The original optional additions were below 60 KB. The required timeline's self-contained HTML page alone was about 73 KB. It has no external JavaScript or CSS dependency.
+
+[Field Notes](../skills/live-timeline/film/README.md) is a later optional addition inside live-timeline. It ships as source with the skill and uses the packaged validator. The ordinary scaffold and upgrade leave it in the skill directory. Its local renderer, original score and synthetic example are specific to timeline documentaries. The separate demo-video blueprint still supplies a method for broader production work.
 
 ## Inspection scope
 

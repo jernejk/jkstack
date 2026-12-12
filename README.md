@@ -13,6 +13,10 @@ These skills are modified versions of skills the author uses day to day, adapted
 
 ### live-timeline in action
 
+For a film of a run you approve, see [Field Notes, the optional documentary workflow](skills/live-timeline/film/README.md). Plan a private edit with Python, inspect each claim, then render an illustrated MP4 locally. The ordinary timeline, keeper and offline HTML need no movie tools.
+
+For a dashboard, the [morning briefing exporter](docs/timeline-briefing.md) writes a local summary of decisions, results and blockers. You choose the topics and where to send the file.
+
 A real 30-minute run, from the first prompt to the finished app:
 
 https://github.com/user-attachments/assets/82c5b0f4-86d0-493d-8315-0d0944d4bf23

@@ -82,6 +82,14 @@ Open the new file directly. **Snapshot** shows the feed time. The run map, filte
 
 The exporter validates the feed with the run config, then keeps display fields only. It omits replaced events, event detail, attachments, evidence links, thread metadata and keeper state. The file makes no feed requests and uses no browser storage. It still contains names, text, decisions, numbers and summaries, including any secrets typed into those fields. Review the entire story before sharing. Export grants no publication authority.
 
+## Optional dashboard summary
+
+When the owner wants a private dashboard summary, run `python3 "$SKILL_DIR/scripts/briefing.py" --help` to choose lane topics and an unused destination. Review the generated file before any transfer. The keeper never runs this command.
+
+## Make a documentary only on request
+
+If the owner explicitly asks for a movie, follow [Field Notes](film/README.md). Start with `python3 "$SKILL_DIR/film/film.py" plan ./work ./review` in a private directory. Stop for review of the exact edit before drawing proofs or rendering. Choose any images, score and narration separately. No movie step belongs in the keeper, scaffold, upgrade, Stage or HTML export.
+
 ## Serve only reviewed output
 
 The refreshing page needs HTTP. Create a separate preview directory containing only the page, `live/events.json`, and reviewed image/evidence files at their feed-relative paths. Do not serve the working directory: it contains keeper config and logs.
