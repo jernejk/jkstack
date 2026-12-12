@@ -20,12 +20,13 @@ if MEDIA:
     sys.argv.remove("--media")
 
 
-def png():
+def png(label=b"ImageMetadataMarker", extra=None):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
-            + chunk(b"tEXt", b"Caption\x00ImageMetadataMarker")
+            + chunk(b"tEXt", b"Caption\x00" + label)
+            + (chunk(*extra) if extra else b"")
             + chunk(b"IDAT", zlib.compress((b"\0" + b"\x15\xa2\xf4" * 4) * 4)) + chunk(b"IEND", b""))
 
 
@@ -184,6 +185,45 @@ class Film(unittest.TestCase):
         for doc in self.cut.iterdir():
             self.assertEqual(doc.read_bytes(), (other / doc.name).read_bytes())
         self.call(FILM, "plan", self.run_dir, self.cut, ok=False)
+
+    def test_measurement_cannot_overwrite_the_ending(self):
+        name = "Tiles in the panorama"
+        cut = self.plan("--event", "e007", "--measure", name, "--chapters")
+        _, chart, last = cut["shots"]
+        self.assertEqual(chart["art"], "measure")
+        self.assertEqual(chart["chapter"], "The replay")
+        self.assertEqual(last["title"], "One night so far")
+        # A single earlier point closes in its own chapter, even without a selected source event.
+        self.source["metrics"].pop()
+        self.save()
+        cut = self.plan("--event", "e003", "--event", "e004", "--measure", name, "--chapters",
+                        cut=self.base / "earlier")
+        _, chart, review, result = cut["shots"]
+        self.assertEqual((chart["chapter"], review["chapter"]), ("The gap", "The seam"))
+        self.assertEqual(result["from"], [2])
+
+    def test_start_and_blocker_state_in_captions(self):
+        self.source["events"][1].update(kind="blocked", state="open")
+        self.save()
+        self.plan("--event", "e001", "--event", "e002")
+        subtitles = (self.cut / "captions.vtt").read_text(encoding="utf8")
+        for i in (0, 1):
+            event = self.source["events"][i]
+            self.assertIn(event["title"] + " · " + event["state"], subtitles)
+
+    def test_static_png_can_mention_animation(self):
+        self.source["events"][0]["images"] = [{"path": "tile.png"}]
+        self.save()
+        file = self.run_dir / "tile.png"
+        args = ["--image", "e001=tile.png"]
+        file.write_bytes(png(b"acTL"))
+        self.plan(*args, cut=self.base / "static")
+        file.write_bytes(png(extra=(b"acTL", struct.pack(">II", 1, 0))))
+        self.refuse(*args)
+        malformed = bytearray(png())
+        malformed[33:37] = struct.pack(">I", 4294967295)
+        file.write_bytes(malformed)
+        self.refuse(*args)
 
     def test_measurement_arithmetic(self):
         m = self.source["metrics"]

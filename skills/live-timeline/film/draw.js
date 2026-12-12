@@ -82,8 +82,8 @@
     throw Error('layout exceeds shot ' + (index + 1));
   }
   function textLine(text, x, y, max, min, width, color, align = 'left', font = sans) {
-    const {size} = fit(text, max, min, width, 1, font);
-    type(text, x, y, font(size), color, align);
+    const {size,rows} = fit(text, max, min, width, 1, font);
+    type(rows[0], x, y, font(size), color, align);
   }
   function makeSky(s) {
     const rng = random(137 + index);
@@ -377,7 +377,7 @@
     const y = (tall ? 571 : s.from.length ? 501 : 534) - h/2 + 22;
     const names = {fail: 'Setback', nudge: 'Intervention', start: 'Starting point', blocked: 'Blocker',
       review: 'Review', breakthrough: 'Discovery', update: 'Update', decision: 'Decision', success: 'Result'};
-    const label = (names[s.kind] || 'Record') + (s.kind === 'blocked' && s.state ? '  /  '+s.state : '');
+    const label = (names[s.kind] || 'Record') + (s.state ? '  /  '+s.state : '');
     const a = tint(s);
     line(c,x,y-50,x+62*ease(t/.65),y-50,a,5);
     type(label.toUpperCase(),x+86,y-52,sans(36,650),a,'left',4);

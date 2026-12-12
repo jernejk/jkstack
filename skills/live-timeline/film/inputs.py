@@ -85,9 +85,22 @@ def feed(root, title):
 def still(data):
     """Accept only bounded static PNG/JPEG. Check dimensions before browser decode."""
     if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        if (len(data) < 33 or data[8:16] != b"\0\0\0\x0dIHDR" or b"acTL" in data
-                or zlib.crc32(data[12:29]) != int.from_bytes(data[29:33], "big")
-                or not data.endswith(b"\0\0\0\0IEND\xae\x42\x60\x82")):
+        if len(data) < 33 or data[8:16] != b"\0\0\0\x0dIHDR":
+            raise Refused("Invalid or animated PNG.")
+        pos, pixels = 8, False
+        while pos + 12 <= len(data):
+            size, kind = struct.unpack_from(">I4s", data, pos)
+            end = pos + 8 + size
+            if (end + 4 > len(data) or kind == b"acTL" or (kind == b"IHDR" and pos != 8)
+                    or zlib.crc32(data[pos+4:end]) != struct.unpack_from(">I", data, end)[0]):
+                raise Refused("Invalid or animated PNG.")
+            pixels |= kind == b"IDAT" and size > 0
+            pos = end + 4
+            if kind == b"IEND":
+                if size or pos != len(data) or not pixels:
+                    raise Refused("Invalid or animated PNG.")
+                break
+        else:
             raise Refused("Invalid or animated PNG.")
         w, h = struct.unpack(">II", data[16:24])
         mime = "image/png"

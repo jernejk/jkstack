@@ -36,8 +36,11 @@ async function main() {
       '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '18', '-g', fps,
       '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709',
       '-fflags', '+bitexact', 'picture.mp4'], {stdio: ['pipe', 'ignore', 'inherit'], windowsHide: true});
-    const closed = once(encoder, 'close');
     let failed = false;
+    const closed = once(encoder, 'close').catch(() => {
+      failed = true;
+      return [null];
+    });
     encoder.stdin.on('error', () => { failed = true; });
     for (let n = 0; n < edit.frames; n++) {
       const data = await page.evaluate(index => window.frame(index), n);

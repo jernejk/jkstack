@@ -150,6 +150,7 @@ class Briefing(unittest.TestCase):
 
     def test_invalid_inputs_do_not_publish(self):
         for change in ({"events": [event("x", "success", draft=True)]}, {"draft": True},
+                       {"events": [event("x", "success"), event("y", "success", draft=False)]},
                        {"schema": 1}, {"events": [event("x", "decision", importance=True)]},
                        {"events": [event("x", "success"), event("x", "decision")]},
                        {"events": [event("x", "blocked", state="done")]},

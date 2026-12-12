@@ -48,6 +48,8 @@ Check the packet for nine shots, three chapters and the caveat. Confirm 9/12 to 
 
 ## Shape the edit
 
+The edit places each measured series at the time of its last visible reading, immediately after any events at that time. A series spanning chapters belongs to the chapter of its closing event. A closing reading without an event gets an unnamed part. Earlier readings can appear before the first selected event. State labels for starts and blockers appear in the captions as well as the picture.
+
 The basic plan uses a generic cover, anonymous numbered chapters, event kinds, selected titles, start or blocker state, direct cause links and source positions. No other feed prose or measurements are included by default. The film is silent unless you request audio.
 
 | Plan option | Effect |

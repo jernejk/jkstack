@@ -140,7 +140,9 @@ def measure(data, name, visible, unlinked):
     delta, reason = change(points)
     ends = [points[0], points[-1]] if len(points) > 1 else points
     notes = [checked(m["note"], 52) if m.get("note") else "" for m in ends]
-    return points[-1]["_time"], {
+    closing = points[-1]
+    cid = visible[closing["event"]]["_chapter"] if closing.get("event") in visible else None
+    return closing["_time"], cid, {
         "art": "measure", "title": checked(name, 44), "values": [reading(m) for m in ends],
         "notes": notes, "delta": delta, "reason": reason, "sources": [p["_index"] for p in points],
         "endpoints": [visible[m["event"]]["_index"] if m.get("event") in visible else None for m in ends],
@@ -157,7 +159,8 @@ def caption(s):
         ends = [v + (f" ({n})" if n else "") for v, n in zip(s["values"], s["notes"])]
         sep = " → " if s["delta"] else " · "
         return s["title"] + "\n" + sep.join(ends) + " · " + (s["delta"] or s["reason"])
-    return s["title"] + ("\n" + s["copy"] if s.get("copy") else "")
+    state = f' · {s["state"]}' if s.get("state") else ""
+    return s["title"] + state + ("\n" + s["copy"] if s.get("copy") else "")
 
 
 def build(data, root, recipe, image_flags, voice):
@@ -169,16 +172,23 @@ def build(data, root, recipe, image_flags, voice):
     pictures, pixels = images(root, unique(picks), image_flags)
     title = checked(recipe["title"], 42)
     shots = [{"art": "cover", "title": title, "part": 0, "chapter": ""}]
-    metrics = sorted((measure(data, name, visible, recipe["unlinked"]) for name in recipe["measures"]),
-                     key=lambda pair: pair[0])
+    metrics = [measure(data, name, visible, recipe["unlinked"]) for name in recipe["measures"]]
     if len(metrics) > 4 or len(set(recipe["measures"])) != len(metrics):
         raise Refused("Choose at most four distinct measures.")
-    seen, part = {}, 0
-    for i, e in enumerate(picks):
-        cid, kind = e["_chapter"], e["kind"]
-        if i == 0 or cid != picks[i - 1]["_chapter"]:
+    # A series closes at its final reading. Stable ties put the source event before
+    # its chart. Assign shot numbers only after establishing that order.
+    ordered = [(e["_time"], e["_chapter"], e) for e in picks] + metrics
+    ordered.sort(key=lambda entry: entry[0])
+    seen, part, previous = {}, 0, None
+    for _, cid, e in ordered:
+        if not part or cid != previous:
             part += 1
+        previous = cid
         chapter = checked(chapters[cid]["title"], 30) if cid and recipe["chapters"] else ""
+        if "art" in e and "_index" not in e:
+            shots.append({**e, "part": part, "chapter": chapter})
+            continue
+        kind = e["kind"]
         links = [seen[p] for p in dict.fromkeys(e.get("causedBy") or []) if p in seen and visible[p]["_time"] < e["_time"]]
         shot = {"art": ART.get(kind, "horizon"), "kind": kind, "event": e["_index"],
                 "part": part, "chapter": chapter, "title": checked(e["title"], 64),
@@ -189,9 +199,6 @@ def build(data, root, recipe, image_flags, voice):
             shot.update(art="image", image=pictures[e["id"]])
         shots.append(shot)
         seen[e["id"]] = len(shots) - 1
-        while metrics and (i + 1 == len(picks) or metrics[0][0] < picks[i + 1]["_time"]):
-            _, graphic = metrics.pop(0)
-            shots.append({**graphic, "part": part, "chapter": chapter})
     total = 0
     for s in shots:
         words = len(caption(s).split()) + len(s["chapter"].split())

@@ -15,7 +15,9 @@ Review the resulting file before transferring it through a private channel. For 
 
 ## Reading the file
 
-The exporter refuses a hidden or private run. It skips drafts and hidden or private lanes, chapters and events, including events assigned to a chapter by time. It also excludes sealed and superseded entries. These are the same selection boundaries as [Field Notes](../skills/live-timeline/film/README.md). Keep `scripts/export_visibility.py` with the trusted skill. A topic, time and event kind can still reveal information even when the original wording is gone.
+The exporter requires a published feed. It refuses a hidden or private run and rejects a feed with a `draft` key on the feed, run or any event, even when the value is false. [Field Notes](../skills/live-timeline/film/README.md) can instead skip individual draft events while preparing a private edit.
+
+Both tools omit hidden or private lanes, chapters and events, including events assigned to a chapter by time. They also exclude sealed and superseded entries. Keep `scripts/export_visibility.py` with the trusted skill. A topic, time and event kind can still reveal information even when the original wording is gone.
 
 ```json
 {"v":1,"asOf":"2026-01-01T03:00:00Z","items":[{"id":"98bd5a6d6a10","at":"2026-01-01T02:31:04Z","kind":"ask","topic":"research"}]}
