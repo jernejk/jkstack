@@ -23,7 +23,7 @@ def story(source):
     visible = {e["id"] for e in source["events"]} - gone
     out = {"updated": source["updated"], "run": fields(run, "title owner eyebrow start end tz staleAfterMin done"),
            "lanes": [fields(x, "id name short model human status") for x in source["lanes"]],
-           "metrics": [fields(x, "time name value of unit better lane") for x in source.get("metrics", [])
+           "metrics": [fields(x, "time name value of unit better lane note") for x in source.get("metrics", [])
                        if x.get("event") not in gone],
            "chapters": [], "events": [], "headline": {}}
     digest = run.get("digest", [])

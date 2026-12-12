@@ -112,6 +112,24 @@ def insights(browser, html, feed):
     page.evaluate("window.kept = document.querySelector('.list .row')")
     poll(page)
     assert page.evaluate("window.kept === document.querySelector('.list .row')")
+    lane = page.locator(".lanes .lane").first
+    lane.focus()
+    focused_lane = lane.get_attribute("data-id")
+    age = page.locator(".lanes .silent [data-since]").first
+    old_age = age.inner_text()
+    page.clock.fast_forward(35 * 60000)
+    poll(page)
+    assert page.evaluate("document.activeElement.dataset.id") == focused_lane
+    assert age.inner_text() != old_age
+    context.close()
+    context, page, errors = open_page(browser, html, feed, mode="story", clock=True)
+    age = page.locator(".facts dt").first
+    old_age = age.inner_text()
+    page.clock.fast_forward(35 * 60000)
+    poll(page)
+    assert age.inner_text() != old_age and not errors
+    context.close()
+    context, page, errors = open_page(browser, html, feed, clock=True)
     page.locator(".signal").click()
     assert "Two formats" in page.locator(".sheet-wrap").inner_text()
     page.keyboard.press("Escape")

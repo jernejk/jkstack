@@ -1733,7 +1733,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
           : l.running.length ? `${l.running.length} running` : l.asks.length ? 'waiting on ' + esc(R.owner) : l.last ? `quiet since ${fmt.dayTime(l.last.t)}` : 'not started';
         return `<li class="${l.active ? 'on' : ''}">
           <button class="lane" data-act="lane" data-id="${esc(l.id)}" aria-pressed="${on}" title="Show only this lane in the stream">
-            <i class="dot"></i><b>${esc(l.name)}</b><span class="md">${esc(l.human ? 'owner' : LT.modelName(l.model || ''))}</span><span class="grow"></span><span class="sub num ${l.quiet ? 'silent' : ''}">${l.quiet ? 'Quiet · ' + fmt.dur(R.now - l.signal) : sub}</span></button>
+            <i class="dot"></i><b>${esc(l.name)}</b><span class="md">${esc(l.human ? 'owner' : LT.modelName(l.model || ''))}</span><span class="grow"></span><span class="sub num ${l.quiet ? 'silent' : ''}">${l.quiet ? 'Quiet · ' + LT.since(l.signal) : sub}</span></button>
           ${l.running.map(e => `<button class="runrow" data-ev="${esc(e.id)}">${glyph('start')}<span class="tt">${esc(e.title)}</span><span class="num el">${LT.since(e.t)}</span></button>`).join('')}
           ${l.asks.map(e => `<button class="runrow ask1" data-ev="${esc(e.id)}">${glyph('blocked')}<span class="tt">${esc(e.title)}</span><span class="num el">${LT.since(e.t)}</span></button>`).join('')}
         </li>`;
@@ -2021,7 +2021,14 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   function onClock(changed) {
     if (changed && S.tab === 'now') {
       const body = $('.lbody'), y = body.scrollTop;
-      drawBody(); body.scrollTop = y;
+      const focused = body.contains(document.activeElement) ? document.activeElement.closest('button') : null;
+      drawBody();
+      if (focused) {
+        const same = [...body.querySelectorAll('button')].find(b =>
+          ['act', 'id', 'ev'].every(key => b.dataset[key] === focused.dataset[key]));
+        (same || body.querySelector('.signal, .lane'))?.focus({ preventScroll: true });
+      }
+      body.scrollTop = y;
     } else if ($('.pulse')) {
       const card = $('.pulse');
       if (!card.contains(document.activeElement)) card.outerHTML = pulse();
@@ -2257,7 +2264,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     return `<div class="beat i${e.importance} ${open ? 'open' : ''}" id="b-${esc(e.id)}" data-beat="${esc(e.id)}">
       <button class="bh" data-act="beat" data-id="${esc(e.id)}" aria-expanded="${open}">
         ${glyph(e.kind)}<span class="bb"><span class="bt">${esc(e.title)}</span>
-        <span class="bs">${esc(o.line || e.summary)}</span>
+        <span class="bs">${e.open && S.tab === 'out' ? 'Open for ' + LT.since(e.t) + '. ' : ''}${esc(o.line ?? e.summary)}</span>
         ${cause && !open ? `<span class="bc">came from: ${esc(cause.title)}</span>` : ''}</span>
         <span class="bm num"><span>${esc(e.L.short)}</span><span>${fmt.dayTime(e.t)}</span></span>
       </button>
@@ -2319,7 +2326,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     const multi = fmt.dayKey(R.start) !== fmt.dayKey(R.end);
     const eyebrow = run.eyebrow || `${fmt.date(R.start)}${multi ? ' – ' + fmt.date(R.end) : ''} · ${R.finished ? 'finished' : frozen ? 'snapshot' : 'live'}`;
     const facts = [
-      [fmt.dur(R.end - R.start), R.finished ? `from ${fmt.dayTime(R.start)} to ${fmt.dayTime(R.end)}` : `so far, since ${fmt.dayTime(R.start)}`],
+      [R.finished ? fmt.dur(R.end - R.start) : LT.since(R.start), R.finished ? `from ${fmt.dayTime(R.start)} to ${fmt.dayTime(R.end)}` : `so far, since ${fmt.dayTime(R.start)}`],
       [R.events.length, `beats in ${R.chapters.length} chapters`],
       [bt, 'breakthroughs'], [fl, 'dead ends'],
       [asks.length, `asks for ${esc(R.owner)}${answered.length ? ', answered in ' + answered.map(a => fmt.dur(a.waited)).join(' and ') : ''}`],
@@ -2436,7 +2443,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     return `<div class="outs">
       ${col('o1', 'success', 'Landed', 'Milestones that met their bar, newest first.', landed, e => e.why || e.summary)}
       ${col('o2', 'fail', 'Dead ends', 'What failed, and what it taught.', fails, e => e.why || e.summary)}
-      ${col('o3', 'blocked', `Waited on ${esc(R.owner)}`, 'Every ask, and how long it stood.', asks, e => (e.open ? `Open for ${fmt.dur(clockNow() - e.t)}. ` : e.waited != null ? `Answered after ${fmt.dur(e.waited)}: ${e.answer.title}. ` : 'Cleared. ') + (e.ask || ''))}
+      ${col('o3', 'blocked', `Waited on ${esc(R.owner)}`, 'Every ask, and how long it stood.', asks, e => (e.open ? '' : e.waited != null ? `Answered after ${fmt.dur(e.waited)}: ${e.answer.title}. ` : 'Cleared. ') + (e.ask || ''))}
       ${col('o4', 'review', 'Reviewers pushed back', 'Findings from reviewers and playtests, newest first.', revs)}
     </div>`;
   }
@@ -2459,10 +2466,12 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       <span class="mut">The strip shows where in the ${R.chapters.length} chapters each one worked.</span></div>
       <div class="ltab">${rowsOf.map(r => {
         const wins = r.events.filter(e => e.outcome === 'worked').length, fl = r.events.filter(e => e.kind === 'fail').length, open = S.more.has(r.id);
+        const work = !R.finished && r.starts.some(e => e.running)
+          ? LT.since(R.end - r.worked) : r.worked > 6e4 ? fmt.dur(r.worked) : '';
         return `<div class="lrow ${open ? 'open' : ''}" data-row="${esc(r.id)}"><button class="lh" data-act="more" data-id="${esc(r.id)}" aria-expanded="${open}">
           <span class="ln"><b>${r.active ? '<i class="dot"></i>' : ''}${esc(r.name)}</b><span class="mut">${esc(r.sub)}</span></span>
           <span class="heat" aria-hidden="true">${R.chapters.map(c => { const k = r.events.filter(e => e.C === c).length; return `<i style="opacity:${k ? (.25 + .75 * k / mx).toFixed(2) : 0}"></i>`; }).join('')}</span>
-          <span class="lst num"><b>${r.events.length}</b> beats</span><span class="lst num"><b>${wins}</b> landed</span><span class="lst num"><b>${fl}</b> dead ends</span><span class="lst num"><b>${r.starts.length}</b> start${r.starts.length === 1 ? '' : 's'}${r.worked > 6e4 ? ', <b>' + fmt.dur(r.worked) + '</b>' : ''}</span>
+          <span class="lst num"><b>${r.events.length}</b> beats</span><span class="lst num"><b>${wins}</b> landed</span><span class="lst num"><b>${fl}</b> dead ends</span><span class="lst num"><b>${r.starts.length}</b> start${r.starts.length === 1 ? '' : 's'}${work ? ', <b>' + work + '</b>' : ''}</span>
           <span class="chev">${open ? ICON.up : ICON.down}</span></button>
           ${open ? `<div class="lb">${r.t3 ? `<p><a class="t3link" href="${esc(r.t3)}">Open the lane in T3</a></p>` : ''}${r.what ? `<p class="mut">${r.what}</p>` : ''}${r.keys.length ? r.keys.map(e => beat(e)).join('') : '<p class="mut">No milestones here; the lane did supporting work.</p>'}</div>` : ''}</div>`;
       }).join('')}</div>`;
