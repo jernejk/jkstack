@@ -56,6 +56,10 @@ Commit messages are checked for AI or model attribution trailers; history has no
 
 ## Live Timeline regression checks on Windows
 
+For Stage alone run `python tests/timeline-browser.py --stage` with the same Chromium setup as the full suite. It scaffolds the [synthetic North Pier run](../skills/live-timeline/references/stage-example.json), opens the live page using intercepted requests, and loads a real exported file offline. The checks cover all nine slides at 1440×900, 382×580, 951×585 and 669×867, keyboard and touch controls, reduced motion, navigation through linked beats, live updates and return to a scrolled reader. Setting `TIMELINE_EVIDENCE` also saves PNGs of both presentations.
+
+Run `python tests/timeline-browser.py --webkit` with Node Playwright on the module path and its WebKit browser available for the separate touch and resize checks. These include reopening Live after Stage across changes in orientation. The tests emulate viewport sizes and input, so physical devices and projectors may render type differently.
+
 Run `python tests/smoke.py` and `python tests/timeline-browser.py` with Python UTF-8 mode enabled. The browser runner requires Python Playwright and local Chromium. Set `TIMELINE_CHROMIUM` to a compatible executable if needed. Set `TIMELINE_EVIDENCE` to a dedicated output directory to capture synthetic desktop and phone PNGs and a silent WebM walkthrough with Playwright's local FFmpeg. The capture overwrites its named outputs there.
 
 The smoke fixtures isolate both home variables and omit inherited thread selection. They exercise upgrade, draft cause resolution, deny rules, removal of replaced content and overwrite refusal. Chromium checks the two-hour chart, quiet-lane navigation, progress, unchanged row identity, offline polling and reconnect. It also opens a real exported file offline, advances its clock, switches modes and checks that injected markup stays inert, browser storage stays empty and only the document loads. The walkthrough uses a synthetic migration, intercepted requests and normal browser interactions. It does not demonstrate a production run or measure keeper model quality.

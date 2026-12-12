@@ -1,6 +1,6 @@
 ---
 name: live-timeline
-description: Follow a long-running task with a live story of chapters, causal arcs, results, blockers, image snapshots, quiet lanes, progress trends and an offline HTML export. Use when you want to watch a build, research run, migration, or overnight task unfold. Not a retrospective report or a Gantt plan.
+description: Follow a long-running task with a live story of chapters, causal arcs, results, blockers, image snapshots, quiet lanes and progress trends. Present key beats in Stage, live or from an offline HTML export. Use when you want to watch a build, research run, migration, or overnight task unfold. Not a retrospective report or a Gantt plan.
 ---
 
 # Live timeline
@@ -42,6 +42,33 @@ python3 work/live/validate.py
 
 `images` adds reviewed snapshots to an event. Use relative local image paths and optional captions and full-size paths. Sealed events cannot contain images, details, numbers, or links. An ask's `choices` may carry a reviewed snapshot each: `{"label": "Neon", "image": "live/thumbs/neon.jpg"}`.
 
+## Present with Stage
+
+Click **Stage** in any view or press **S** outside a text field. In Story, expand a chapter and use **Stage from here** to start partway through. Stage follows the run in time order even when the reader shows newest first. It ignores search and lane filters, so review the whole run before projecting.
+
+| To | Use |
+|---|---|
+| Move one slide | **Back** or **Next**, swipe horizontally, ← / → or Page Up / Page Down. Space advances when the slide has focus. |
+| Jump | Open the chapter menu at bottom left, or use Home / End for the first / last slide. |
+| Follow a connection | Choose **Came from** or **Led to**. These use explicit `causedBy` links. **Return** brings you back from a beat outside the main sequence. |
+| Resume reading | **Esc**, **Exit** or **Finish** on the last slide. Your view, open beat and scroll position stay in place. |
+
+Only you advance the story. The system reduced-motion preference removes transitions. Long passages scroll inside a slide. Live refreshes keep the current presentation fixed and count new beats in the header. Exit to see the newest feed, then reopen Stage to present it.
+
+Stage uses the existing run digest, chapter digests or summaries, outcomes and key beats. Without an authored selection it uses Story’s picks and includes the latest non-spend beat if it ends the chapter. A lone beat works on its own. Measures show recorded endpoints and notes. Only comparable numeric series get a plot and a change, with **pp** for percentage points. No extra keeper work or model calls are needed.
+
+### Try a synthetic run
+
+In a fresh folder, use [The missing tide](references/stage-example.json) to rehearse a failure, an owner decision and a recovery. Open `north-pier.html` directly, enter Stage, then try **Came from** on “Six hours went missing” to inspect Luna’s original check.
+
+```sh
+python3 "$SKILL_DIR/scripts/init.py" ./pier --empty --no-t3 --tz UTC --lanes "main:Luna"
+python3 ./pier/live/patch.py < "$SKILL_DIR/references/stage-example.json"
+python3 ./pier/live/export.py ./pier/north-pier.html
+```
+
+In PowerShell, replace the middle command with `Get-Content -Raw -Encoding utf8 "$SKILL_DIR/references/stage-example.json" | python ./pier/live/patch.py`.
+
 ## Present offline
 
 From the **work folder**, using the trusted page and helpers created by this skill, run
@@ -51,7 +78,7 @@ python3 live/validate.py
 python3 live/export.py catalogue-story.html
 ```
 
-Open the new file directly. **Snapshot** shows the feed time. The run map, filters, event reader, Story and update drafts work without a server. Use `--page my-page.html` for a custom scaffold filename. Choose a new output name for each copy. An older run needs `python3 "$SKILL_DIR/scripts/init.py" . --upgrade` first.
+Open the new file directly. **Snapshot** shows the feed time. The run map, filters, event reader, Story, Stage and update drafts work without a server. Use `--page my-page.html` for a custom scaffold filename. Choose a new output name for each copy. An older run needs `python3 "$SKILL_DIR/scripts/init.py" . --upgrade` first.
 
 The exporter validates the feed with the run config, then keeps display fields only. It omits replaced events, event detail, attachments, evidence links, thread metadata and keeper state. The file makes no feed requests and uses no browser storage. It still contains names, text, decisions, numbers and summaries, including any secrets typed into those fields. Review the entire story before sharing. Export grants no publication authority.
 

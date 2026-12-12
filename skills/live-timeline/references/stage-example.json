@@ -1,0 +1,72 @@
+{
+  "run": {
+    "title": "The missing tide",
+    "eyebrow": "Synthetic example",
+    "start": "2026-10-16T09:00:00Z",
+    "end": "2026-10-16T10:30:00Z",
+    "done": true,
+    "digest": [
+      "High tide disappeared from the North Pier log at midnight. The gauge had recorded it.",
+      "Luna traced the gap to the clock used to file each reading."
+    ]
+  },
+  "headline": {
+    "status": {"tone": "done", "text": "All 24 hours accounted for", "note": "Synthetic example"}
+  },
+  "lanes": {"owner": "done", "main": "done"},
+  "chapters": [
+    {
+      "ref": "gap",
+      "title": "A hole in the log",
+      "digest": "The daily sheet held 18 hourly readings. Six more turned up on the previous sheet, including the highest tide.",
+      "outcome": "The team ruled out a broken gauge.",
+      "keyBeats": ["@gap-found", "@clock"]
+    },
+    {
+      "ref": "rebuild",
+      "title": "One clock for the pier",
+      "digest": "The team kept the raw timestamps intact and used the harbour clock to group readings by day.",
+      "outcome": "The rebuilt sheet matched the gauge record hour for hour.",
+      "keyBeats": ["@decision", "@check", "@tide"]
+    }
+  ],
+  "events": [
+    {
+      "ref": "start", "chapter": "@gap", "time": "2026-10-16T09:00:00Z", "lane": "main", "kind": "start",
+      "importance": 2, "state": "done", "end": "2026-10-16T09:08:00Z",
+      "title": "Check the North Pier gauge", "summary": "Compare the daily tide sheet with the hourly instrument log."
+    },
+    {
+      "ref": "gap-found", "chapter": "@gap", "time": "2026-10-16T09:08:00Z", "lane": "main", "kind": "fail",
+      "importance": 2, "causedBy": ["@start"], "title": "Six hours went missing",
+      "summary": "The sheet began at 06:00. It missed the high tide just after midnight.",
+      "why": "The day’s highest water level was absent from the public record."
+    },
+    {
+      "ref": "clock", "chapter": "@gap", "time": "2026-10-16T09:25:00Z", "lane": "main", "kind": "review",
+      "importance": 2, "causedBy": ["@gap-found"], "title": "Two clocks divided the day",
+      "summary": "The gauge used harbour time. The daily sheet grouped readings by UTC, six hours behind."
+    },
+    {
+      "ref": "decision", "chapter": "@rebuild", "time": "2026-10-16T09:40:00Z", "lane": "owner", "kind": "nudge",
+      "importance": 2, "causedBy": ["@clock"], "title": "Keep the original timestamps",
+      "summary": "Change only the date used to file each reading. Preserve the raw log for comparison."
+    },
+    {
+      "ref": "check", "chapter": "@rebuild", "time": "2026-10-16T10:10:00Z", "lane": "main", "kind": "update",
+      "importance": 2, "causedBy": ["@decision"], "title": "The first three hours return",
+      "summary": "The rebuilt sheet now holds 21 readings. Three more still need a manual check."
+    },
+    {
+      "ref": "tide", "chapter": "@rebuild", "time": "2026-10-16T10:30:00Z", "lane": "main", "kind": "breakthrough",
+      "importance": 3, "causedBy": ["@check"], "title": "High tide returns to the record",
+      "summary": "All 24 readings match the gauge. The highest was 3.2 metres at 00:15.",
+      "why": "The harbour can use the corrected sheet without changing the original log."
+    }
+  ],
+  "metrics": [
+    {"event": "@gap-found", "name": "Hours on the daily sheet", "value": 18, "of": 24},
+    {"event": "@check", "name": "Hours on the daily sheet", "value": 21, "of": 24},
+    {"event": "@tide", "name": "Hours on the daily sheet", "value": 24, "of": 24, "note": "Checked against the raw gauge log."}
+  ]
+}
