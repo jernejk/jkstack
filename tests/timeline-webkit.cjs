@@ -57,6 +57,30 @@ async function exercise(browser, offline) {
   await el('.list .row').first().waitFor();
   await page.evaluate(() => { window.originalPage = document; });
   if (offline) assert.match(await el('#feedText').innerText(), /Snapshot/);
+  await tap('.stage-start:visible');
+  await tap('.st-next');
+  await tap('.st-next');
+  const title = await el('.st-page h2').innerText();
+  assert.equal(title, 'Index the archive');
+  for (const size of [landscape, portrait, folded]) {
+    await resize(size);
+    assert.equal(await el('.st-page h2').innerText(), title);
+    assert.ok(await el('.stage').evaluate(s => {
+      const p = s.querySelector('.st-page');
+      return s.scrollWidth <= innerWidth && s.scrollHeight <= innerHeight &&
+        p.scrollWidth === p.clientWidth && p.scrollHeight <= p.clientHeight + 1 &&
+        s.contains(document.activeElement) && !s.getAnimations({ subtree: true }).length;
+    }), 'Stage position, focus and geometry at ' + size);
+    await capture('stage-' + size.join('x'));
+  }
+  await tap('.st-link');
+  assert.match(await el('.st-page h2').innerText(), /Twenty batches/);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await el('.st-page h2').innerText(), title);
+  await page.keyboard.press('End');
+  assert.match(await el('.st-change').innerText(), /70 pp/);
+  await tap('.st-exit');
+  assert.equal(await page.evaluate(() => document.activeElement.matches('.stage-start')), true);
   for (const size of sizes) {
     await resize(size);
     const visible = await el('.list').evaluate(list => {
@@ -179,7 +203,7 @@ async function exercise(browser, offline) {
     assert.equal(await page.evaluate(() => localStorage.length), 0);
   }
   assert.deepEqual(errors, []);
-  console.log('PASS', name, 'touch, live resize, map, stream, focus, sheets, Detail and Story at', sizes.map(s => s.join('x')).join(', '));
+  console.log('PASS', name, 'touch, live resize, Stage, map, stream, focus, sheets, Detail and Story at', sizes.map(s => s.join('x')).join(', '));
   await context.close();
 }
 

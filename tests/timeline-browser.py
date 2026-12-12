@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic browser checks, no server. Default: Python Playwright Chromium.
 
-Use --webkit for the fold/rotate checks with Node Playwright on the module path.
+Use --stage for just the Stage checks or --webkit for fold/rotate checks with Node Playwright on the module path.
 Set TIMELINE_EVIDENCE to a directory to save screenshots.
 """
 import json
@@ -217,6 +217,216 @@ def capture(browser, html, feed, folder):
         page.video.save_as(folder / "atlas-demo.webm")
 
 
+def stage_example(browser, work):
+    """Exercise the documented synthetic patch in both the live page and a real file export."""
+    skill = ROOT / "skills/live-timeline"
+    run = lambda script, *args, **kw: subprocess.run(
+        [sys.executable, str(script), *map(str, args)], capture_output=True, check=True, **kw)
+    run(skill / "scripts/init.py", work, "--empty", "--no-t3", "--tz", "UTC", "--lanes", "main:Luna")
+    patch = json.loads((skill / "references/stage-example.json").read_text(encoding="utf-8"))
+    patch["events"][0].update(detail="DETAIL_SENTINEL", thread="THREAD_SENTINEL",
+                              links=[{"path": "LINK_SENTINEL.md", "label": "Evidence"}])
+    run(work / "live/patch.py", input=json.dumps(patch).encode())
+    html = (work / "live-timeline.html").read_text(encoding="utf-8")
+    feed = json.loads((work / "live/events.json").read_text(encoding="utf-8"))
+    file = work / "stage.html"
+    run(work / "live/export.py", file)
+    assert "_SENTINEL" not in file.read_text(encoding="utf-8")
+    sizes = [(1440, 900), (382, 580), (951, 585), (669, 867)]
+    expected = [feed["run"]["title"], feed["chapters"][0]["title"], feed["events"][1]["title"],
+                feed["events"][2]["title"], feed["chapters"][1]["title"],
+                *(e["title"] for e in feed["events"][3:]), feed["metrics"][0]["name"]]
+    for offline in (False, True):
+        name = "snapshot" if offline else "live"
+        context = browser.new_context(viewport=dict(width=1440, height=900), has_touch=True, offline=offline,
+                                      color_scheme="light" if offline else "dark", reduced_motion="reduce")
+        page = context.new_page()
+        errors, requests = [], []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda req: requests.append(req.url))
+        if not offline:
+            serve(page, html, feed)
+        page.goto(file.as_uri() if offline else "https://timeline.test/")
+        el, press = page.locator, page.keyboard.press
+        stage = el(".stage")
+        page.set_default_timeout(5000)
+        el(".m-story .stage-start:visible").first.click()
+        assert ("Snapshot" if offline else "As of") in el(".st-time").inner_text()
+        assert page.evaluate("document.activeElement.matches('.st-page')")
+        before = requests.copy()
+        for width, height in sizes:
+            page.set_viewport_size(dict(width=width, height=height))
+            press("Home")
+            for i, title in enumerate(expected):
+                if i:
+                    press("ArrowRight")
+                assert el(".st-page h2").all_text_contents() == [title]
+                assert el(".st-count").inner_text() == f"{i+1:02d} / 09"
+                assert stage.evaluate("""s => {
+                  const p = s.querySelector('.st-page');
+                  const controls = [...s.querySelectorAll('button, select')].filter(x=>x.offsetWidth);
+                  return s.scrollWidth <= innerWidth && s.scrollHeight <= innerHeight
+                    && p.scrollWidth === p.clientWidth && p.scrollHeight <= p.clientHeight + 1
+                    && !s.getAnimations({subtree:true}).length && controls.every(x=>{
+                      const r=x.getBoundingClientRect();
+                      return r.width>=40 && r.height>=40 && r.left>=0 && r.right<=innerWidth
+                        && r.top>=0 && r.bottom<=innerHeight;
+                    });
+                }"""), (name, width, height, title)
+                if i == 1:
+                    assert feed["chapters"][0]["digest"] in stage.inner_text()
+                    assert feed["chapters"][0]["outcome"] in stage.inner_text()
+                if i == 8:
+                    assert "25 pp" in stage.inner_text() and el(".st-plot circle").count() == 3
+                if os.environ.get("TIMELINE_EVIDENCE") and i in (0, 1, 2, 7, 8):
+                    dest = Path(os.environ["TIMELINE_EVIDENCE"]) / f"{name}-{width}x{height}-{i+1:02d}.png"
+                    page.screenshot(path=dest)
+        assert requests == before
+        press("Home")
+        touch = context.new_cdp_session(page)
+        for kind, x in [("touchStart", 460), ("touchMove", 365), ("touchMove", 240), ("touchEnd", None)]:
+            touch.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x, "y": 300}] if x else []})
+        touch.detach()
+        assert el(".st-page h2").inner_text() == expected[1]
+        press("Home")
+        press("Space")
+        press("PageDown")
+        el(".st-link").first.tap()
+        assert "Check the North Pier gauge" in stage.inner_text() and "_SENTINEL" not in stage.inner_text()
+        assert el(".st-count").inner_text() == "03 / 09" and "Return" in el(".st-next").inner_text()
+        el(".st-next").tap()
+        el(".st-link").last.tap()
+        assert el(".st-page h2").inner_text() == expected[3]
+        press("ArrowLeft")
+        press("PageUp")
+        assert el(".st-page h2").inner_text() == expected[1]
+        el(".st-index select").select_option("4")
+        assert el(".st-page h2").inner_text() == expected[4]
+        press("End")
+        press("ArrowRight")
+        assert el(".st-page h2").inner_text() == expected[-1]
+        el(".st-next").focus()
+        press("Tab")
+        assert page.evaluate("document.activeElement.matches('.st-exit')")
+        press("Shift+Tab")
+        press("Enter")
+        assert not stage.is_visible() and page.evaluate("document.activeElement.matches('.stage-start')")
+        # Start half-way through Story. Check actual focus, deep link, open beat and scroll coordinate.
+        el("#c-c2 .chh").click()
+        el("#c-c2 .bh").first.click()
+        here = el("#c-c2 .stage-here")
+        here.focus()
+        page.evaluate("document.querySelector('#c-c2').scrollIntoView()")
+        place = page.evaluate("[scrollY, location.href, document.querySelector('.beat.open').id]")
+        assert place[0] > 0
+        press("Enter")
+        assert el(".st-page h2").inner_text() == expected[4]
+        press("ArrowRight")
+        press("Escape")
+        assert page.evaluate("document.activeElement.matches('#c-c2 .stage-here')")
+        assert page.evaluate("[scrollY, location.href, document.querySelector('.beat.open').id]") == place
+        if offline:
+            assert requests == [file.as_uri()] and page.evaluate("localStorage.length") == 0
+        assert not errors, errors
+        context.close()
+        print("PASS Stage", name, "all nine slides, light/dark, controls, reduced motion, links, return and resizes", sizes)
+
+
+def stage_edge_cases(browser, html, base):
+    feed = demo_feed(base())
+    context, page, errors = open_page(browser, html, feed, 382, 580, clock=True)
+    el, press = page.locator, page.keyboard.press
+    page.set_default_timeout(5000)
+    el(".list").evaluate("l=>l.scrollTop=175")
+    row = el('.list [data-ev="e9"]')
+    row.focus()
+    top = row.bounding_box()["y"]
+    press("s")
+    press("ArrowRight")
+    page.evaluate("window.held = [document.activeElement, document.querySelector('.st-scene')]")
+    assert el(".st-scene").evaluate("e=>getComputedStyle(e).animationName") == "st-turn"
+    for i in (1, 2):
+        feed["events"].append({**feed["events"][1], "id": f"added{i}", "time": feed["updated"], "title": f"Added {i}"})
+        poll(page)
+        assert el(".st-news").inner_text() == f"+{i} new"
+        assert page.evaluate("held[0] === document.activeElement && held[1] === document.querySelector('.st-scene')")
+        assert el(".list .row").count() == 12
+    press("Escape")
+    assert el(".list .row").count() == 14 and page.evaluate("document.activeElement.dataset.ev") == "e9"
+    assert abs(row.bounding_box()["y"] - top) <= 1
+    page.set_viewport_size(dict(width=1440, height=900))
+    assert el('.hc[data-ev="e9"]').is_visible()
+    row.focus()
+    press("s")
+    feed["headline"]["status"]["text"] = "Still checking"
+    poll(page)
+    press("Escape")
+    assert row.evaluate("r => document.activeElement === r"), "restore the stream row, even with the same event in Now"
+    page.set_viewport_size(dict(width=382, height=580))
+    switch(page, "detail")
+    el(".qbar [data-id=ask]").click()
+    el(".lh .q").fill("s")
+    press("s")
+    assert not el(".stage").is_visible()
+    el(".lh .q").fill("")
+    el(".stage-start:visible").first.click()
+    before = page.url
+    press("ArrowDown")
+    press("j")
+    press("Escape")
+    assert page.url == before and not errors, errors
+    context.close()
+
+    feed = small_feed(base())
+    feed.update(chapters=[], events=[], metrics=[])
+    context, page, errors = open_page(browser, html, feed, clock=True)
+    el, press = page.locator, page.keyboard.press
+    assert el(".stage-start:visible").first.is_disabled()
+    press("s")
+    assert not el(".stage").is_visible()
+    feed["events"] = [dict(id="one", lane="a", time=feed["updated"], kind="update", importance=1,
+                           title="Just one beat", summary="</script><img src=x> " + "A" * 900)]
+    poll(page)
+    press("s")
+    assert el(".st-count").inner_text() == "01 / 01" and el(".stage img").count() == 0
+    assert el(".st-page").evaluate("e=>e.scrollHeight>e.clientHeight && e.scrollWidth===e.clientWidth")
+    press("ArrowDown")
+    assert el(".st-page").evaluate("e=>e.scrollTop>0")
+    press("Escape")
+    feed["events"].extend([{**feed["events"][0], "id": "two", "title": "Correction", "summary": "Replaces one", "supersedes": "one"},
+                           {**feed["events"][0], "id": "three", "causedBy": ["one", "two"], "summary": "Third beat"}])
+    for name, points in [("Single", [(4, "kg")]), ("Mixed", [(1, "s"), (3, "m"), (6, "s")]),
+                         ("Percent", [(90, "%"), (80, "%")]), ("Flat", [(2, ""), (2, "")])]:
+        feed["metrics"].extend(dict(name=name, time=feed["updated"], unit=u, value=v) for v, u in points)
+    feed["metrics"].append(dict(name="Gone", time=feed["updated"], event="one", value=42))
+    poll(page)
+    press("s")
+    assert el(".st-count").inner_text() == "01 / 06" and el(".st-link").count() == 1
+    press("ArrowRight")
+    assert el(".st-link").count() == 1
+    for label, delta in [("Single", ""), ("Mixed", ""), ("Percent", "▼ 10 pp"), ("Flat", "no change")]:
+        press("ArrowRight")
+        assert el(".st-page h2").inner_text() == label
+        if delta:
+            assert delta in el(".st-change").inner_text()
+        else:
+            assert not el(".st-change,.st-plot").count()
+    press("Escape")
+    feed["events"].append({**feed["events"][0], "id": "z", "title": "Two causes", "summary": "Both matter",
+                           "causedBy": ["two", "three"], "numbers": [{"label": "Rate", "value": 0.0001, "unit": "%"}]})
+    poll(page)
+    press("s")
+    press("ArrowRight")
+    press("ArrowRight")
+    assert "0.0001%" in el(".st-figures").inner_text()
+    el(".st-link select").select_option(label="Correction")
+    assert "Replaces one" in el(".st-page").inner_text()
+    press("Escape")
+    assert not errors, errors
+    context.close()
+    print("PASS Stage queued updates, reader anchor, shortcut scope, empty and chapterless runs, long text, replacements and units")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="timeline-browser-") as tmp:
         work = Path(tmp) / "work"
@@ -233,6 +443,11 @@ def main():
         html = (work / "live-timeline.html").read_text(encoding="utf-8")
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.environ.get("TIMELINE_CHROMIUM"))
+            stage_example(browser, work.parent / "stage")
+            stage_edge_cases(browser, html, base)
+            if sys.argv[1:] == ["--stage"]:
+                browser.close()
+                return
             finished_import(browser, html, base())
             busy_feed(browser, html, base())
             story_and_lanes(browser, html, base())

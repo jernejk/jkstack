@@ -157,6 +157,7 @@ def main():
         "- `events.json` is the only file the page reads; it reloads every 60 s.\n"
         "- Change it only through `python3 live/patch.py` (patch JSON on stdin), which validates and installs atomically.\n"
         "- `KEEPER.md` has the keeper cycle. `python3 live/export.py story.html` creates an offline text snapshot. Review it before sharing.\n"
+        "- Choose **Stage** or press **S** to present the entire story, live or offline. Use arrows or swipe to step, Esc to return.\n"
         "- `collect.py` prints what changed in the sources since the last pass; `brief.py` writes a progress update.\n"
         "- `SCHEMA.md` has the fields, kinds, style guide and worked examples. `keeper/config.json` lists sources, spend and the deny list.\n")
     sys.dont_write_bytecode = True
