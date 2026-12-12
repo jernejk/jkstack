@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Optional Playwright check using a synthetic feed and intercepted requests; no HTTP server."""
+"""Synthetic browser checks, no server. Default: Python Playwright Chromium.
+
+Use --webkit for the fold/rotate checks with Node Playwright on the module path.
+Set TIMELINE_EVIDENCE to a directory to save screenshots.
+"""
 import json
 import os
 import subprocess
@@ -8,8 +12,6 @@ import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-
-from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320" fill="#163b35"/><text x="40" y="140" fill="#c8e6d4" font-family="sans-serif" font-size="52">12 rows checked</text><text x="40" y="210" fill="#c8e6d4" font-family="sans-serif" font-size="28">Synthetic snapshot</text></svg>'
@@ -222,7 +224,13 @@ def main():
                         "--title", "Catalogue import", "--owner", "Owner", "--tz", "UTC", "--no-t3"],
                        check=True, capture_output=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
         base = lambda: json.loads((work / "live/events.json").read_text())
-        html = (work / "live-timeline.html").read_text()
+        if sys.argv[1:] == ["--webkit"]:
+            (work / "live/events.json").write_text(json.dumps(demo_feed(base())), encoding="utf-8")
+            subprocess.run([sys.executable, str(work / "live/export.py"), str(work / "offline.html")], check=True)
+            subprocess.run(["node", str(ROOT / "tests/timeline-webkit.cjs"), str(work)], check=True)
+            return
+        from playwright.sync_api import sync_playwright
+        html = (work / "live-timeline.html").read_text(encoding="utf-8")
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.environ.get("TIMELINE_CHROMIUM"))
             finished_import(browser, html, base())
