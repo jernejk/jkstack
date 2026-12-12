@@ -66,6 +66,12 @@ class Smoke(unittest.TestCase):
         config.write_text(json.dumps(cfg))
         (work / "LEAD-LOG.md").write_text(text)
 
+    def test_scaffold_keeps_an_offset_zone(self):
+        work = self.init(tz="+10:00")
+        self.assertTrue(self.feed(work)["run"]["start"].endswith("+10:00"))
+        self.assertTrue((work / "live/clock.py").is_file())
+        self.assertNotRegex((work / "live/patch.py").read_text(), r"(?m)^def now_iso\(")
+
     def test_setup_dry_run_and_both(self):
         self.setup("--both", "--dry-run")
         self.assertEqual(list(self.home.iterdir()), [])

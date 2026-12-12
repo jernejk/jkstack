@@ -23,12 +23,12 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
+import clock  # noqa: E402
 import validate  # noqa: E402
 
 FEED = HERE / "events.json"
@@ -38,18 +38,6 @@ DRAFT = KEEPER / "draft.json"
 STATE = KEEPER / "state.json"
 STAGED = KEEPER / "state.next.json"
 FILL_KEYS = {"title", "summary", "causedBy", "importance", "why", "images", "skip"}
-
-
-def now_iso(tz):
-    m = re.fullmatch(r"(?:UTC|GMT)?([+-])(\d\d):?(\d\d)", str(tz or ""))
-    if m:
-        off = timedelta(hours=int(m[2]), minutes=int(m[3])) * (-1 if m[1] == "-" else 1)
-        return datetime.now(timezone(off)).isoformat(timespec="seconds")
-    try:
-        from zoneinfo import ZoneInfo
-        return datetime.now(ZoneInfo(tz)).isoformat(timespec="seconds") if tz else datetime.now().astimezone().isoformat(timespec="seconds")
-    except Exception:
-        return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def next_id(items, prefix, width):
@@ -221,7 +209,7 @@ def main():
         patch, draft_batch = apply_draft(patch)
     elif patch.get("fill"):
         raise SystemExit('fill needs {"draft": true}')
-    now = now_iso((data.get("run") or {}).get("tz"))
+    now = clock.now_iso((data.get("run") or {}).get("tz"))
     refs = {}
 
     new_chapters = []
