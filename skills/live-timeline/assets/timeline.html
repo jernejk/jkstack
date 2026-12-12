@@ -200,6 +200,7 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .gcap b{color:var(--tx)}
 .gcap em{font-style:normal;font-size:11px;font-weight:650;color:var(--live);border:1px solid var(--live);border-radius:5px;padding:0 4px;margin-left:4px}
 .updbox{position:absolute;right:12px;top:calc(100% + 6px);width:min(560px,calc(100% - 24px));padding:14px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;box-shadow:var(--shadow);z-index:60}
+.updbox{max-height:calc(var(--app-h) - 100% - 16px);overflow:auto;overscroll-behavior:contain}
 .updbox[hidden]{display:none}
 .mbar{display:none}
 .m-story .top{flex-direction:row;align-items:center;gap:14px}
@@ -229,6 +230,9 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .top .vs{display:none}
 .ha{gap:6px}
 .top .ha .btn{min-width:40px}
+.upd-h .mut{order:1;flex-basis:100%}
+.upd-h .ib{margin-left:auto}
+.upd-row .seg{flex-wrap:wrap}
 .status{font-size:13px;flex:1 1 auto;flex-basis:auto}
 .t2{gap:4px 8px;flex-wrap:nowrap}
 .glance{flex:0 0 44%}
@@ -435,7 +439,7 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 @media (max-width:699px){
 .m-live .askbar .ask{position:relative;padding:6px 12px 8px}
 .m-live .askbar .ask-h{min-height:40px;padding-right:180px}
-.m-live .askbar .ask-c{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-top:6px}
+.m-live .askbar .ask-c{flex-wrap:nowrap;justify-content:safe flex-end;overflow-x:auto;scrollbar-width:none;margin-top:6px}
 .m-live .askbar .ask-c .opt{flex:none}
 .m-live .askbar .ask-c .t3{position:absolute;top:6px;right:48px;margin:0;min-height:40px;padding:0 11px}
 .m-live .askt{right:4px;top:6px}
@@ -493,7 +497,14 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-live .panes:not(.wide){grid-template-rows:fit-content(min(246px,44%)) minmax(0,1fr)}
 }
 @media (max-width:699px) and (max-height:720px){
-.m-live .panes{grid-template-rows:fit-content(28%) minmax(0,1fr)}
+/* With a short viewport, give the stream and the selected chart a full pane each. */
+.mbar button{min-height:48px}
+.m-live .askbar{max-height:min(150px,32%)}
+.m-live .panes{grid-template-rows:minmax(0,1fr)}
+.m-live .panes.latest{grid-template-rows:auto minmax(0,1fr)}
+.m-live .panes.latest .left{display:block}
+.m-live .panes.latest .mapbox,.m-live .panes.latest .lbody,.m-live .panes:not(.latest) .stream,.m-live .splitb{display:none}
+.m-live .ltabs button{flex:1 0 auto}
 .m-live .sh{padding-top:2px;padding-bottom:2px}
 .m-live .lens{padding:3px 10px 2px 12px}
 .m-live .chh{padding-top:4px;padding-bottom:4px}
@@ -586,7 +597,7 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-detail .mini em{font-style:normal;font-size:11.5px;font-weight:650;color:var(--live);border:1px solid var(--live);border-radius:5px;padding:0 5px}
 .m-detail .mini .pad{padding:8px 2px}
 .m-detail .morebtn{min-height:40px;padding:0 12px;margin-top:6px;border:1px dashed var(--line2);border-radius:8px;color:var(--tx2);font-weight:600}
-.m-detail .mx{display:grid;gap:2px;align-items:center;cursor:pointer}
+.m-detail .mx{display:grid;gap:2px;align-items:center;cursor:pointer;overflow-x:auto;--cell-min:0px}
 .m-detail .mh{font-size:10.5px;color:var(--tx3);text-align:center;white-space:nowrap;overflow:hidden;letter-spacing:-.04em}
 .m-detail .mh.on,.m-detail .ml.on{color:var(--tx);font-weight:700}
 .m-detail .ml{font-size:12.5px;color:var(--tx2);padding-right:10px;white-space:nowrap;display:flex;align-items:center;gap:2px}
@@ -673,7 +684,7 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-story .nowrow .tt{flex:1;min-width:180px;font-weight:600}
 .m-story .nowrow .mut{font-size:13px}
 .m-story .nowbox .nowrow:first-of-type{margin-top:6px}
-.m-story .arc-c{margin-top:12px;cursor:pointer;border-radius:8px}
+.m-story .arc-c{margin-top:12px;cursor:pointer;border-radius:8px;overflow-x:auto}
 .m-story .arc-c svg{display:block}
 .m-story .col .hit{fill:transparent}
 .m-story .col:hover .hit{fill:var(--panel)}
@@ -700,6 +711,7 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-story .q{flex:1;min-width:200px;min-height:36px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;background:var(--panel)}
 .m-story .empty{color:var(--tx2);padding:24px 0}
 .m-story .chap{border-top:1px solid var(--line)}
+.m-story :is(.chap,.beat,.arcbox){scroll-margin-block:56px}
 .m-story .chap:last-child{border-bottom:1px solid var(--line)}
 .m-story .chap.open{background:var(--bg2);border-radius:12px;border-color:transparent;margin:6px -14px;padding:0 14px}
 .m-story .chap.open+.chap{border-top-color:transparent}
@@ -790,8 +802,8 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-story .digest p{font-size:17.5px}
 .m-story .facts{grid-template-columns:repeat(2,minmax(0,1fr))}
 .m-story .hsub{display:block;margin:2px 0 0}
-.m-story .arc-cap{flex-wrap:wrap}
-.m-story .arc-cap .cap{flex-basis:calc(100% - 100px)}
+.m-story .arc-cap{display:grid;grid-template-columns:40px 1fr 40px}
+.m-story .arc-cap .cap{grid-row:1;grid-column:1/-1}
 .m-story .chh{grid-template-columns:26px minmax(0,1fr) 20px;gap:4px 8px}
 .m-story .cm{grid-column:2/3;grid-row:2;flex-direction:row;align-items:center;flex-wrap:wrap;gap:4px 12px;white-space:normal}
 .m-story .chev{grid-column:3;grid-row:1}
@@ -835,6 +847,15 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .quick{min-width:0;display:flex;gap:6px;width:100%;align-items:center;min-height:40px;text-align:left}
 .quick b{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--live)}
 .quick span{white-space:nowrap;margin-left:auto;color:var(--accent)}
+}
+@media (pointer:coarse){
+.app :is(.btn,.chip,.seg button,input,select),.m-live :is(.ltabs button,.runrow,.seen button){min-height:40px}
+.top .ha .btn,.m-live .zoom button{min-width:40px}
+.app :is(input,select,textarea){font-size:16px}
+.app .strip{height:40px}
+.m-live .askbar.min .ask{min-height:44px}
+.m-detail .mx{--cell-min:40px}
+.m-detail .mc2{height:40px}
 }
 </style>
 </head>
@@ -1543,7 +1564,7 @@ function boot() {
       const b = $('.updbox', app), open = b.hidden;
       b.hidden = !open; b.innerHTML = open ? updatePanel(state.R) : '';
       $('#updBtn').setAttribute('aria-expanded', open);
-      if (open) $('#updText').focus({ preventScroll: true });
+      (open ? $('#updText') : $('#updBtn')).focus({ preventScroll: true });
       return;
     }
     if (a === 'theme') { theme = theme === 'auto' ? 'light' : theme === 'light' ? 'dark' : 'auto'; ls.set('theme', theme); applyTheme(); drawHeader(); return; }
@@ -1567,7 +1588,7 @@ function boot() {
       return;
     }
     if (ev.key !== 'Escape') return;
-    const b = $('.updbox', app); if (b && !b.hidden) { b.hidden = true; b.innerHTML = ''; $('#updBtn')?.setAttribute('aria-expanded', 'false'); }
+    const b = $('.updbox', app); if (b && !b.hidden) $('#updBtn').click();
   });
   if (frozen) {
     data = normalize(frozen);
@@ -1600,7 +1621,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
 })();
 (() => {
   const { $, $$, esc, KIND, ICON, glyph, fmt } = LT;
-  const phoneMq = matchMedia('(max-width:699px)');
+  const phoneMq = matchMedia('(max-width:699px)'), shortMq = matchMedia('(max-width:699px) and (max-height:720px)');
   const S = { order: 'new', lens: 'all', f: null, zoom: 1, tab: 'now', pmap: true, sel: null, wide: false, fopen: false, askMin: false, closed: false, listY: 0 };
   let R, scale, rows = [], geo = null, shownIds = new Set();
   const newFilter = () => ({ lanes: new Set(), kinds: new Set(), imp: 0, chapter: '', q: '' });
@@ -1641,7 +1662,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     return { U, breaks: breaks.map(b => ({ ...b, u0: b.u0 / tot, u1: b.u1 / tot })), t0: pts[0].t, t1: pts[pts.length - 1].t };
   }
   function render(r, B) {
-    R = r; S.f = newFilter(); S.sel = null; S.fopen = false; S.lens = 'all'; S.askMin = false; S.wide = false; S.pmap = true;
+    R = r; S.f = newFilter(); S.sel = null; S.fopen = false; S.lens = 'all'; S.askMin = false; S.wide = false; S.pmap = true; S.latest = true;
     S.order = LT.ls.get('order') || (R.finished ? 'old' : 'new'); S.zoom = 1; S.tab = 'now'; S.closed = LT.ls.get('collapsed') === '1'; S.listY = 0; S.jumpCh = '';
     shownIds = new Set(R.events.map(e => e.id));
     scale = buildScale();
@@ -1681,12 +1702,15 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     bar.innerHTML = R.asks.map(a => LT.askCard(a, R)).join('') + `<button class="ib askt" data-act="askmin" aria-label="${S.askMin ? 'Show the ask' : 'Shrink the ask'}">${S.askMin ? ICON.down : ICON.up}</button>`;
   }
   function drawTabs() {
-    const ph = phoneMq.matches;
+    const ph = phoneMq.matches, short = shortMq.matches;
     const tabs = [['map', ICON.map, 'Map'], ['now', ICON.now, R.finished ? 'Lanes' : 'Now', R.running.length], ['chapters', ICON.chapters, 'Chapters'], ['measures', ICON.measures, 'Measures']].filter(t => t[0] !== 'measures' || R.metrics.length);
     if (S.tab === 'measures' && !R.metrics.length) S.tab = 'now';
-    $('.ltabs').innerHTML = tabs.map(([id, ic, l, n]) => `<button data-act="tab" data-tab="${id}" class="${id === 'map' ? 'tm' : ''}" aria-pressed="${ph ? (id === 'map' ? S.pmap : !S.pmap && S.tab === id) : S.tab === id}">${ic}<span>${l}</span>${n ? `<b class="num">${n}</b>` : ''}</button>`).join('');
+    if (short) tabs.unshift(['latest', '', R.finished ? 'Events' : 'Latest']);
+    const active = short && S.latest ? 'latest' : ph && S.pmap ? 'map' : S.tab;
+    $('.ltabs').innerHTML = tabs.map(([id, ic, l, n]) => `<button data-act="tab" data-tab="${id}" class="${id === 'map' ? 'tm' : ''}" aria-pressed="${id === active}">${ic}<span>${l}</span>${n ? `<b class="num">${n}</b>` : ''}</button>`).join('');
     $('.left').classList.toggle('pmap', S.pmap);
-    $('.panes').classList.toggle('wide', S.wide);
+    $('.panes').classList.toggle('latest', short && S.latest);
+    $('.panes').classList.toggle('wide', !short && S.wide);
   }
   // Two rolling hours of observed beats. Only compare complete windows.
   function pulse() {
@@ -1814,7 +1838,8 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   function drawRibbon(reset) {
     const box = $('.rib-s'); if (!box) return;
     const ph = phoneMq.matches, fit = S.zoom === 1;
-    const vw = Math.max(200, box.clientWidth), W = Math.round(vw * S.zoom), rh = ph ? 22 : 30, top = 22, ax = 20;
+    const vw = Math.max(200, box.clientWidth), W = Math.round(vw * S.zoom), top = 22, ax = 20;
+    const rh = ph ? (shortMq.matches ? 32 : 22) : matchMedia('(pointer:coarse)').matches ? 40 : 30;
     const lanes = R.lanes, H = top + lanes.length * rh + ax, padL = 10, padR = 16;
     const sx = t => padL + scale.U(t) * (W - padL - padR);
     const show = new Set(visible().map(e => e.id));
@@ -1898,9 +1923,9 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   }
   function onMapClick(ev) {
     const band = ev.target.closest('.cband');
-    if (band) { S.f.chapter = S.f.chapter === band.dataset.ch ? '' : band.dataset.ch; LT.markChapter(S.f.chapter); return refilter(); }
+    if (band) { showStream(); S.f.chapter = S.f.chapter === band.dataset.ch ? '' : band.dataset.ch; LT.markChapter(S.f.chapter); return refilter(); }
     const e = nearest(ev);
-    if (e) select(e.id, true);
+    if (e) { showStream(); select(e.id, true); }
   }
   const LEG = [['breakthrough', 'Breakthrough'], ['success', 'Landed'], ['blocked', 'Needs you'], ['fail', 'Dead end'], ['nudge', 'Owner call'], ['review', 'Review'], ['decision', 'Decision']];
   function peek(e, hover) {
@@ -1964,11 +1989,16 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     list.scrollTop = h.nextElementSibling.offsetTop - h.offsetHeight;
     return true;
   }
+  function showStream() {
+    if (shortMq.matches && !S.latest) { S.latest = true; drawTabs(); }
+    if (!phoneMq.matches && S.closed) setClosed(false);
+  }
   function chapter(id) {
     const c = R.chapters.find(x => x.id === id); if (!c) return;
+    if (shortMq.matches) showStream();
     if (S.wide) { S.wide = false; drawTabs(); drawStreamHead(); }
     if (phoneMq.matches && !S.pmap) { S.pmap = true; drawTabs(); drawRibbon(); }
-    if (S.closed) S.jumpCh = id;
+    if (S.closed && !phoneMq.matches) S.jumpCh = id;
     else if (!scrollToChapter(id)) { S.f.chapter = id; refilter(); }
     if (geo) { const box = $('.rib-s'); box.scrollLeft = geo.sx(c.first) - 24; }
   }
@@ -2000,24 +2030,48 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   function onAct(a, t) {
     if (a === 'collapse') return setClosed(!S.closed);
     if (a === 'quick') return onAct('tab', $('.ltabs [data-tab=now]'));
-    if (a === 'tab') { if (phoneMq.matches) $('.left').scrollTop = 0; if (t.dataset.tab === 'map') S.pmap = true; else { S.pmap = false; S.tab = t.dataset.tab; drawBody(); } S.wide = false; drawTabs(); drawStreamHead(); if (S.pmap) { scale = buildScale(); drawRibbon(); } return; }
+    if (a === 'tab') {
+      const tab = t.dataset.tab;
+      if (phoneMq.matches) $('.left').scrollTop = 0;
+      S.latest = tab === 'latest'; S.wide = false;
+      if (!S.latest) {
+        S.pmap = tab === 'map';
+        if (!S.pmap) { S.tab = tab; drawBody(); }
+      }
+      drawTabs(); drawStreamHead();
+      if (S.pmap && !S.latest) { scale = buildScale(); drawRibbon(); }
+      if (!phoneMq.matches) $('.left').scrollTop = $('.mapbox').offsetHeight;
+      return;
+    }
     if (a === 'zoom') { const box = $('.rib-s'), c = (box.scrollLeft + box.clientWidth / 2) / geo.W; S.zoom = +t.dataset.z; drawRibbon(); box.scrollLeft = c * geo.W - box.clientWidth / 2; return; }
     if (a === 'order') { S.order = t.dataset.o; LT.ls.set('order', S.order); drawStreamHead(); drawList(); if (S.tab === 'chapters') drawBody(); return; }
     if (a === 'lens') { S.lens = t.dataset.id; drawList(); drawRibbon(); return; }
     if (a === 'fopen') { S.fopen = !S.fopen; drawFilter(); drawStreamHead(); return; }
     if (a === 'fclear') { S.f = newFilter(); S.lens = 'all'; LT.markChapter(''); return refilter(); }
     if (a === 'imp') { S.f.imp = +t.dataset.v; return refilter(); }
-    if (a === 'flane' || a === 'lane') { const s = S.f.lanes; s.has(t.dataset.id) ? s.delete(t.dataset.id) : s.add(t.dataset.id); return refilter(); }
+    if (a === 'flane' || a === 'lane') { if (a === 'lane' && shortMq.matches) showStream(); const s = S.f.lanes; s.has(t.dataset.id) ? s.delete(t.dataset.id) : s.add(t.dataset.id); return refilter(); }
     if (a === 'fkind') { const s = S.f.kinds; s.has(t.dataset.id) ? s.delete(t.dataset.id) : s.add(t.dataset.id); return refilter(); }
-    if (a === 'chap') { S.f.chapter = S.f.chapter === t.dataset.id ? '' : t.dataset.id; LT.markChapter(S.f.chapter); return refilter(); }
+    if (a === 'chap') { if (shortMq.matches) showStream(); S.f.chapter = S.f.chapter === t.dataset.id ? '' : t.dataset.id; LT.markChapter(S.f.chapter); return refilter(); }
     if (a === 'seen') { LT.markSeen(); LT.toast('Marked as seen up to ' + fmt.dayTime(clockNow())); if (S.lens === 'new') S.lens = 'all'; drawList(); drawRibbon(); return; }
     if (a === 'split') { S.wide = !S.wide; S.askMin = S.wide; drawAsk(); drawTabs(); drawStreamHead(); if (!S.wide) drawRibbon(); return; }
     if (a === 'askmin') { S.askMin = !S.askMin; drawAsk(); drawRibbon(); return; }
   }
   const live = () => R && LT.state.view === 'live' && $('.rib-s');
   let rz;
-  addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (live()) { drawTabs(); drawRibbon(); } }, 120); });
-  phoneMq.addEventListener('change', () => { if (live()) { drawTabs(); drawRibbon(true); } });
+  addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (live()) drawRibbon(); }, 120); });
+  for (const mq of [phoneMq, shortMq]) mq.addEventListener('change', () => {
+    if (!live()) return;
+    if (shortMq.matches) {
+      const origin = LT.sheet.stack.length && LT.sheet.focus;
+      if (origin && origin.closest('.lbody, .mapbox')) {
+        S.latest = false;
+        S.pmap = !!origin.closest('.mapbox');
+      } else if (S.wide || S.fopen || (origin && origin.closest('.list, .stream'))) {
+        S.latest = true;
+      }
+    }
+    drawTabs();
+  });
   function onClock(changed) {
     if (changed && S.tab === 'now') {
       const body = $('.lbody'), y = body.scrollTop;
@@ -2037,7 +2091,10 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       scale = buildScale(); drawRibbon();
     }
   }
-  LT.register('live', { render, refresh, onClock, onAct, chapter, onEvent: id => { select(id, false); LT.sheet.event(id); }, onShow: e => { if (e) select(e.id, false); } });
+  LT.register('live', { render, refresh, onClock, onAct, chapter, onEvent: (id, trigger) => {
+    if (!LT.sheet.stack.length) trigger?.focus({ preventScroll: true });
+    select(id, false); LT.sheet.event(id);
+  }, onShow: e => { if (e) select(e.id, false); } });
 })();
 (() => {
   const { $, esc, ICON, glyph, fmt } = LT;
@@ -2121,7 +2178,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   function matrix() {
     const mx = Math.max(1, ...R.lanes.flatMap(l => R.chapters.map(c => l.events.filter(e => e.C === c).length)));
     const cell = S.cell;
-    let h = `<div class="mx" style="grid-template-columns:auto repeat(${R.chapters.length},minmax(0,1fr))" data-act="cell" role="group" aria-label="Lanes by chapters. Tap a cell to see its beats." tabindex="0"><span></span>${R.chapters.map(c => `<span class="mh num ${cell && cell.c === c.id ? 'on' : ''}">${c.n}</span>`).join('')}`;
+    let h = `<div class="mx" style="grid-template-columns:auto repeat(${R.chapters.length},minmax(var(--cell-min),1fr))" data-act="cell" role="group" aria-label="Lanes by chapters. Tap a cell to see its beats." tabindex="0"><span></span>${R.chapters.map(c => `<span class="mh num ${cell && cell.c === c.id ? 'on' : ''}">${c.n}</span>`).join('')}`;
     R.lanes.forEach(l => {
       h += `<span class="ml ${cell && cell.l === l.id ? 'on' : ''}"><i class="dot on" data-activity="${esc(l.id)}" ${l.active ? '' : 'hidden'}></i>${esc(l.short)}<span class="mm">${esc(l.human ? 'owner' : LT.modelName(l.model || ''))}</span></span>`;
       R.chapters.forEach(c => {
@@ -2238,7 +2295,14 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     if (a === 'clear') { S.q = ''; S.imp = 0; return list(); }
     if (a === 'seen') { LT.markSeen(); S.since = 'visit'; LT.toast('Marked as seen up to ' + fmt.dayTime(clockNow())); if (S.view === 'new') S.view = R.asks.length ? 'ask' : 'key'; return paint(); }
     if (a === 'step') { const i = shown.findIndex(e => e.id === S.sel) + +t.dataset.d; if (shown[i]) select(shown[i].id); return; }
-    if (a === 'cell') { const c = ev.target.closest('.mc2'); if (c) { S.cell = { l: c.dataset.l, c: c.dataset.c }; read(); } return; }
+    if (a === 'cell') {
+      const c = ev.target.closest('.mc2'); if (!c) return;
+      const x = t.scrollLeft, y = $('.rbody').scrollTop;
+      S.cell = { l: c.dataset.l, c: c.dataset.c }; read();
+      $('.mx').scrollLeft = x; $('.rbody').scrollTop = y;
+      $('.mxcap').scrollIntoView({ block: 'nearest' });
+      return;
+    }
   }
   function chapter(id) { onAct('view', { dataset: { id: 'c:' + id } }); }
   addEventListener('keydown', ev => {
@@ -2249,8 +2313,9 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     const i = S.sel ? shown.findIndex(e => e.id === S.sel) + d : d > 0 ? 0 : shown.length - 1;
     if (shown[i]) select(shown[i].id);
   });
-  phoneMq.addEventListener('change', () => on() && paint());
-  narrowMq.addEventListener('change', () => on() && paint());
+  // CSS switches panes. Rebuilding them here loses the search caret and reader scroll.
+  phoneMq.addEventListener('change', () => { if (on() && !S.drawer) sidebar(); });
+  narrowMq.addEventListener('change', () => { if (on()) $('.side').inert = !S.drawer && narrowMq.matches; });
   function onClock() {
     const active = new Set(R.activeLanes.map(l => l.id));
     for (const dot of document.querySelectorAll('[data-activity]')) {
@@ -2285,7 +2350,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   };
   function arc() {
     const box = $('.arc-c'); if (!box) return;
-    const n = R.chapters.length, W = Math.max(280, box.clientWidth), cw = W / n, u = cw >= 26 ? 10 : 7, per = 2;
+    const n = R.chapters.length, W = Math.max(n * (matchMedia('(pointer:coarse)').matches ? 40 : 24), box.clientWidth), cw = W / n, u = cw >= 26 ? 10 : 7, per = 2;
     const up = c => c.events.filter(e => e.outcome === 'worked').sort((a, b) => (a.kind === 'breakthrough') - (b.kind === 'breakthrough'));
     const dn = c => c.events.filter(e => e.kind === 'fail' || e.kind === 'blocked' || e.kind === 'review');
     const maxUp = Math.max(1, ...R.chapters.map(c => Math.ceil(up(c).length / per))), maxDn = Math.max(1, ...R.chapters.map(c => Math.ceil(dn(c).length / per)));
@@ -2305,6 +2370,10 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     box.innerHTML = s;
     box.dataset.cw = cw;
     const c = R.chapters.find(x => x.id === S.ch);
+    if (c) {
+      const x = R.chapters.indexOf(c) * cw;
+      if (x < box.scrollLeft || x + cw > box.scrollLeft + box.clientWidth) box.scrollLeft = x + (cw - box.clientWidth) / 2;
+    }
     $('.arc-cap').innerHTML = c ? `<button class="ib" data-act="chstep" data-d="-1" aria-label="Previous chapter">${ICON.back}</button>
       <div class="cap"><b>${c.n}. ${esc(c.title)}</b> <span class="mut num">${fmt.dayTime(c.first)}, ${fmt.dur(c.lastT - c.first)}</span><br><span class="mut">${esc(c.outcomeText ? (c.current ? 'Latest: ' : 'Ended on: ') + c.outcomeText : c.summary || '')}</span></div>
       <button class="btn" data-act="readch" data-id="${esc(c.id)}">Read</button>
@@ -2365,10 +2434,10 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
       </div>
       <nav class="tabs" aria-label="Ways to read the run"></nav>
       <main class="view"></main>
-      <footer class="foot">${esc(run.footer || 'Feed: live/events.json, refreshed every 60 s.')}</footer>
+      <footer class="foot">${esc(run.footer || (frozen ? 'Offline snapshot. This copy does not refresh.' : 'Feed: live/events.json, refreshed every 60 s.'))}</footer>
     </div>`;
     const ac = $('.arc-c');
-    ac.addEventListener('click', ev => { const r0 = ev.currentTarget.getBoundingClientRect(), i = Math.max(0, Math.min(R.chapters.length - 1, Math.floor((ev.clientX - r0.left) / +ev.currentTarget.dataset.cw))); S.ch = R.chapters[i].id; arc(); });
+    ac.addEventListener('click', ev => { const r0 = ac.getBoundingClientRect(), i = Math.max(0, Math.min(R.chapters.length - 1, Math.floor((ev.clientX - r0.left + ac.scrollLeft) / +ac.dataset.cw))); S.ch = R.chapters[i].id; arc(); });
     ac.addEventListener('keydown', ev => { if (/^Arrow(Left|Right)$/.test(ev.key)) { ev.preventDefault(); step(ev.key === 'ArrowLeft' ? -1 : 1); } });
     arc(); tabs(); view();
   }
@@ -2509,7 +2578,15 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   function onAct(a, t) {
     const id = t.dataset.id;
     if (a === 'tab') { S.tab = id; S.beat = null; tabs(); view(); const tb = $('.tabs'), v = $('.view'); if (v.getBoundingClientRect().top < tb.offsetHeight) scrollTo(0, scrollY + v.getBoundingClientRect().top - tb.offsetHeight); return; }
-    if (a === 'beat') { S.beat = S.beat === id ? null : id; return view(true); }
+    if (a === 'beat') {
+      S.beat = S.beat === id ? null : id; view(true);
+      const beat = $('.beat.open');
+      if (beat) {
+        beat.scrollIntoView({ block: 'nearest' });
+        rememberPlace();
+      }
+      return;
+    }
     if (a === 'chap') { S.open.has(id) ? S.open.delete(id) : S.open.add(id); S.ch = id; arc(); return view(true); }
     if (a === 'allbeats') { S.all.has(id) ? S.all.delete(id) : S.all.add(id); return view(true); }
     if (a === 'openall') { if (S.open.size >= R.chapters.length) S.open.clear(); else R.chapters.forEach(c => S.open.add(c.id)); return view(true); }
@@ -2521,7 +2598,46 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     if (a === 'readch') { S.tab = 'story'; S.q = ''; S.open.add(id); tabs(); view(); const n = document.getElementById('c-' + id); if (n) n.scrollIntoView({ block: 'start' }); return; }
     if (a === 'chstep') return step(+t.dataset.d);
   }
-  let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => on() && arc(), 120); });
+  // Keep the visible drilldown or chart in view across a one/two-column reflow.
+  let place, rz;
+  function rememberPlace() {
+    if (!on() || rz) return;
+    place = null;
+    for (const node of [$('.beat.open'), $('.arcbox')]) {
+      if (!node) continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.bottom <= 56 || rect.top >= innerHeight - 56) continue;
+      place = { beat: node.dataset.beat, top: rect.top };
+      break;
+    }
+  }
+  addEventListener('scroll', rememberPlace, { passive: true });
+  // Reflow can emit a scroll without input. Only relinquish the old anchor
+  // when the reader takes over while the chart redraw is pending.
+  function releasePlace() { if (rz) place = null; }
+  for (const event of ['wheel', 'touchmove', 'pointerdown']) {
+    addEventListener(event, releasePlace, { passive: true });
+  }
+  addEventListener('keydown', event => {
+    if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) releasePlace();
+  });
+  addEventListener('resize', () => {
+    clearTimeout(rz);
+    rz = setTimeout(() => {
+      rz = null;
+      if (!on()) return;
+      arc();
+      if (place) {
+        const node = place.beat ? document.getElementById('b-' + place.beat) : $('.arcbox');
+        if (node) {
+          const rect = node.getBoundingClientRect();
+          const top = Math.max(112 - rect.height, Math.min(place.top, innerHeight / 2));
+          scrollBy(0, rect.top - top);
+        }
+      }
+      rememberPlace();
+    }, 120);
+  });
   function onClock() {
     const work = new Map([...R.agents.map(l => ['l:' + l.id, l.worked]), ...R.models.map(m => ['m:' + m.name, m.worked])]);
     for (const span of document.querySelectorAll('[data-work]')) {
