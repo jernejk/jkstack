@@ -1299,7 +1299,7 @@ function updateText(R, r) {
     }
   } else {
     L.push(r === 'all' ? 'What happened:' : r === 'look' ? `New since your last look (${look.at ? fmt.dayTime(look.at) : 'first visit'}):` : `Since ${fmt.dayTime(from)}:`);
-    if (!beats.length) L.push('- Nothing major; work continues.');
+    if (!beats.length) L.push(R.finished ? '- Run complete. No new milestones in this period.' : '- No new milestones in this period.');
     for (const e of beats) L.push(`- ${fmt.dayTime(e.t)} ${MARK[e.kind] || '·'} ${e.title}${e.summary ? ' — ' + e.summary : ''}`);
   }
   if (R.running.length) { L.push('', 'In progress:'); for (const e of R.running) L.push(`- ${e.title} (since ${fmt.dayTime(e.t)})`); }

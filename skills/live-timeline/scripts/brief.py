@@ -6,6 +6,7 @@
   python3 live/brief.py --blockers      # only what is waiting on the owner
 """
 import argparse
+import sys
 import json
 import re
 from datetime import datetime, timedelta
@@ -97,7 +98,7 @@ def main():
             if not (c.get("digest") and len(inside) > 12 and not keys):
                 out += ["  " + line(e) for e in keys]
     else:
-        out += [line(e) for e in beats] or ["- Nothing major; work continues."]
+        out += [line(e) for e in beats] or ["- Run complete. No new milestones in this period." if run.get("done") else "- No new milestones in this period."]
     running = [e for e in ev if e["kind"] == "start" and e.get("state") == "running"]
     if running:
         out += ["", "In progress:"] + [f"- {e['title']} (since {hm(e)})" for e in running]
@@ -121,4 +122,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # Redirected Windows streams can default to a code page without arrows or emoji.
+    if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     main()

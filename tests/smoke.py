@@ -669,6 +669,21 @@ Snapshots: see header. Ignore this prose.
         self.assertEqual(self.draft(work)["edit"], {"@d3": {"state": "done", "end": "2026-11-20T10:05:00+10:00"}})
         self.assertNotIn("UNMATCHED", out)
 
+    def test_keeper_unmatched_closure_can_be_acknowledged(self):
+        work = self.lead_work("- 10:00 (main) [done: nonexistent]\n")
+        self.assertIn("UNMATCHED done", self.collect(work, commit=False))
+        self.assertFalse(self.draft(work).get("edit"))
+        self.patch(work, {"draft": True})
+        self.assertNotIn("UNMATCHED done", self.collect(work, commit=False))
+
+    def test_keeper_ask_and_summary_survive_a_legacy_console(self):
+        work = self.lead_work("- 10:00 (main) [ask: Which shape? | Round | Square] Pick a result.\n")
+        env = dict(self.env, PYTHONIOENCODING="cp1252" if sys.platform == "win32" else "utf8")
+        proc = subprocess.run([sys.executable, work / "live/collect.py"], env=env, capture_output=True, check=True)
+        out = proc.stdout.decode("utf8")
+        self.assertIn("Which shape?", out)
+        self.assertIn("Pick a result.", out)
+
     def test_same_lane_ambiguous_done_needs_an_id(self):
         work = self.lead_work("- 10:00 (main) [start] Check cases east.\n"
                               "- 10:05 (main) [start] Check cases west.\n"

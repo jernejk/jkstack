@@ -435,6 +435,8 @@ def render(label, patch, unparsed, notes):
             tail += " [from " + ", ".join(e["causedBy"]) + "]"
         if e.get("images"):
             tail += f" [img {len(e['images'])}]"
+        if e.get("ask") and e["ask"] != e.get("summary"):
+            tail += f" [ask: {e['ask']}]"
         if e.get("choices"):
             tail += " choices: " + " | ".join(validate.choice_label(c) for c in e["choices"])
         if e["ref"] in meta.get("snaps", {}):
@@ -515,4 +517,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # Redirected Windows streams can default to a code page without arrows or emoji.
+    if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     main()

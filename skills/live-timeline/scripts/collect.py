@@ -400,7 +400,7 @@ def collect(commit=False):
             patch, unparsed, notes, ist = ingest.parse(shown, header, feed, cfg, ist, thumbs=not commit)
             state["ingest"] = ist
             beats = len(patch.get("events", []))
-            if beats or any(n.startswith("AMBIGUOUS done:") for n in notes) or any(patch.get(k) for k in ("edit", "metrics", "chapters", "headline", "run", "addLanes")):
+            if beats or any(n.startswith(("AMBIGUOUS done:", "UNMATCHED done:")) for n in notes) or any(patch.get(k) for k in ("edit", "metrics", "chapters", "headline", "run", "addLanes")):
                 patch["meta"].update(unparsed=unparsed, notes=notes)
                 draft_out = patch
                 draft_status = bool((patch.get("headline") or {}).get("status"))
@@ -440,4 +440,7 @@ def collect(commit=False):
 
 
 if __name__ == "__main__":
+    # Redirected Windows streams can default to a code page without arrows or emoji.
+    if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     main()
