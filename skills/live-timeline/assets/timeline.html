@@ -2612,6 +2612,15 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     }
   }
   addEventListener('scroll', rememberPlace, { passive: true });
+  // Reflow can emit a scroll without input. Only relinquish the old anchor
+  // when the reader takes over while the chart redraw is pending.
+  function releasePlace() { if (rz) place = null; }
+  for (const event of ['wheel', 'touchmove', 'pointerdown']) {
+    addEventListener(event, releasePlace, { passive: true });
+  }
+  addEventListener('keydown', event => {
+    if (['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Home', 'End', ' '].includes(event.key)) releasePlace();
+  });
   addEventListener('resize', () => {
     clearTimeout(rz);
     rz = setTimeout(() => {

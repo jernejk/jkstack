@@ -164,6 +164,13 @@ async function exercise(browser, offline) {
   await page.waitForTimeout(180);
   await resize(landscape);
   assert.ok(await el('.arcbox').evaluate(n => n.getBoundingClientRect().bottom > 56));
+  await page.evaluate(() => {
+    dispatchEvent(new Event('resize'));
+    dispatchEvent(new WheelEvent('wheel', { deltaY: 240 }));
+    scrollBy(0, 240);
+  });
+  await page.waitForTimeout(200);
+  assert.ok(await page.evaluate(() => scrollY >= 200), 'delayed chart redraw reversed an intentional scroll');
   await tap('.tabs [data-id=meas]');
   await el('.view .spark').first().waitFor();
   await capture('measures');
