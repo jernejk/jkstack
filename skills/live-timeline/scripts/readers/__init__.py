@@ -37,9 +37,14 @@ class Batch:
         self.lanes.setdefault(lid, {"id": lid}).update({k: iso(v) if k in ("start", "end") else v for k, v in kw.items() if v is not None})
 
 
+UNNAMED = "a model without a name"
+
+
 def met(me, model):
-    """Note a model that wrote into this transcript: it may be switched halfway. me["models"] holds all of them, me["model"] the last."""
-    if model and not str(model).startswith("<"):  # <synthetic> is the harness speaking
+    """Note a model that wrote into this transcript: it may be switched halfway. me["models"] holds all of them, me["model"] the last. When the
+    harness does not say which one wrote, that counts as unknown, and tell.py then asks nobody."""
+    model = str(model or UNNAMED)
+    if not model.startswith("<"):  # <synthetic> is the harness speaking
         me["model"] = model
         if model not in me.setdefault("models", []):
             me["models"].append(model)

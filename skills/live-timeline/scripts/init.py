@@ -179,7 +179,7 @@ def main():
         has = True
         if t3_run:
             try:
-                feed = json.loads((live / "events.json").read_text())
+                feed = json.loads((live / "events.json").read_text(encoding="utf-8"))
                 run = feed.get("run") if isinstance(feed, dict) else None
                 has = isinstance(run, dict) and "t3" in run
             except (OSError, ValueError):
@@ -223,7 +223,7 @@ def main():
     }
     if a.budget:
         feed["headline"]["spend"] = {"usd": 0, "budgetUsd": a.budget, "currency": a.currency, "byLane": {}, "asOf": now}
-    (live / "events.json").write_text(json.dumps(feed, indent=2, ensure_ascii=False) + "\n")
+    (live / "events.json").write_text(json.dumps(feed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     cfg_path = live / "keeper/config.json"
     if not cfg_path.exists():
         cfg = {

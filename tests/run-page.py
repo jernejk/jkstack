@@ -178,7 +178,7 @@ class RunPage(unittest.TestCase):
         """More of a Claude Code session: (minute, who, text or blocks)."""
         with path.open("a", encoding="utf-8") as f:
             for minute, who, content in rows:
-                f.write(json.dumps({"parentUuid": None, "type": who, "timestamp": at(minute), "message": {"role": who, "content": content}}) + "\n")
+                f.write(json.dumps({"parentUuid": None, "type": who, "timestamp": at(minute), "message": {"role": who, "content": content, **({"model": "claude-opus-5-6"} if who == "assistant" else {})}}) + "\n")
 
     def signals(self, work):
         return [json.loads(x) for x in (work / "live/keeper/signals.jsonl").read_text(encoding="utf-8").splitlines()]
@@ -324,6 +324,17 @@ class RunPage(unittest.TestCase):
         self.assertEqual(names(work), ["home-after.png", "home-before.png", "new.png"], "its own files, and not its neighbour's")
         self.live(work, "record.py", "--watch", self.repo / "shots")
 
+        tree = self.base / "tree"  # and one in a private folder of a larger repository
+        (tree / ".git").mkdir(parents=True)
+        self.repo = tree / "private/app"
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path), name="in-tree")
+        self.goes_on(path, self.says(60, f"![New]({png(self.repo / 'shots/new.png', 90)}) ![Docs]({png(tree / 'docs/plan.png', 92)}) ![Other]({png(tree / 'private/other/pay.png', 93)}) ![Own bill]({png(self.repo / 'private/own.png', 91)})"))
+        self.pass_(work)
+        self.assertEqual(names(work), ["home-after.png", "home-before.png", "new.png", "plan.png"], "where it works, and the rest of its repository")
+        self.live(work, "record.py", "--watch", self.repo / "shots")
+        self.assertIn("lies in a folder called private", self.live(work, "record.py", "--watch", tree / "private/other", ok=False).stderr)
+
     def test_a_denied_word_stays_on_this_machine(self):
         deny = self.base / "deny.txt"
         deny.write_text("# one per line\nfaster\nhome page\n")
@@ -339,24 +350,29 @@ class RunPage(unittest.TestCase):
         split = "C\u030c"  # a C and its accent as two characters, as macOS writes a file name
         (self.base / "clients" / f"{split}mrlj 2").mkdir(parents=True)
         deny = self.base / "deny.txt"
-        deny.write_text("acme\nžlahta\n", encoding="utf-8")
+        deny.write_text("\ufeff# mine\n- acme\n\u200b\n---\n-\n* žlahta®\n• old  bank\n\n", encoding="utf-8")  # a list as people write it
         path = self.claude()
         texts = ("Deploy acme_portal tonight", "Ask the a\u200bcme people", f"{split}mrlj asked for it", "ČMRLJ and ČmrljPortal", "See https://example.org/%C4%8Cmrlj/plan for it", "See https://example.org/%61cme/plan",
-                 "**acme**_and_žlahta", "Žlahta wants it", "**acme**", "Rename snake_case_name and 2*3*4, **please**", "An acmeist poem")
-        self.goes_on(path, *((60 + 2 * i, "user", text) for i, text in enumerate(texts)), *(self.says(61 + 2 * i, f"Done: {text}") for i, text in enumerate(texts)))
+                 "**acme**_and_žlahta", "Žlahta wants it", "**acme**", "Rename snake_case_name and 2*3*4, **please**", "An acmeist poem", "For ac\u2066me\u2069 - step by step", "The a\u3164c\U000e0061me --- plan",
+                 "The ACME™ rollout", "ＡＣＭＥ℠ once more", "ⒶⒸⓂⒺ in circles", "Old™ Bank² opens", "5 m² of x™")
+        self.goes_on(path, *((60 + 2 * i, "user", text) for i, text in enumerate(texts)), *(self.says(61 + 2 * i, f"Done: {text}") for i, text in enumerate(texts)),
+                     *((90 + n, "user", "Long " * (size // 5) + "n" * (size % 5) + " old bank next") for n, size in enumerate((3990, 3993, 3995))), *(self.says(95 + n, "x" * size + " old bank next") for n, size in enumerate((585, 693, 593))))
         work, _ = self.init("claude:" + str(path), "--deny", deny)
         config = self.load(work, "keeper/config.json")
         self.config(work, deny={**config["deny"], "wordsFromDirs": [str(self.base / "clients")]})
         self.live(work, "record.py", "--again")
         prompt = self.live(work, "tell.py", "--print", "scout").stdout
         for name, text in (("the prompt", prompt), *((x, (work / "live" / x).read_text(encoding="utf-8")) for x in ("pulse.json", "events.json"))):
-            plain = re.sub("\u200b", "", unicodedata.normalize("NFC", unquote(text)))
-            self.assertNotRegex(plain, r"(?i)acme(?!ist)|čmrlj|žlahta", name)
+            plain = re.sub("[\u200b\u2066\u2069\u3164\U000e0061]", "", unicodedata.normalize("NFKC", unquote(text)))
+            self.assertNotRegex(plain, r"(?i)old\W*(TM)?\W*bank", name)
+            self.assertNotRegex(plain, r"(?i)acme(?!ist)|čmrlj|žlahta|old b", name)
             self.assertIn("acmeist", plain, name)
             self.assertIn("snake_case_name", plain, name)
         titles = [e["title"] for e in self.load(work, "events.json")["events"] if e["kind"] == "nudge"]
         self.assertIn("Deploy •••portal tonight", titles)
+        self.assertIn("For ••• - step by step", titles, "what only divides the list hides nothing")
         self.assertIn("Rename snake_case_name and 2*3*4, please", titles)
+        self.assertTrue({"The •••™ rollout", "•••℠ once more", "••• in circles", "•••² opens", "5 m² of x™"} <= set(titles), titles)
         self.assertEqual(self.live(work, "validate.py").returncode, 0)
         self.assertIn("denied term", self.live(work, "front.py", input=json.dumps({"hero": {"headline": f"The {split}mrlj page"}}), ok=False).stdout)
         ids = self.inside(work, "import validate\nhide = validate.hider({'deny': {'phrases': ['acme']}})\nfor i in ('acme-1', 'th%3Aac%6De-1', 'th%3Aac%6De-2', 'th%3Aother'): print(hide({'id': i})['id'], validate.valid_id(hide({'id': i})['id']))").stdout.split()
@@ -368,14 +384,17 @@ class RunPage(unittest.TestCase):
         file, live = work / "live/keeper/record.json", lambda: {p: p.read_bytes() for p in (work / "live").rglob("*") if p.is_file() and "last" not in p.name}
         state = json.loads(file.read_text(encoding="utf-8"))
         self.assertEqual(state.pop("v"), 2)
-        file.write_text(json.dumps(state), encoding="utf-8")
-        before = live()
-        for script, *args in (("record.py",), ("record.py", "--again"), ("tell.py",), ("tell.py", "--no-record", "--print", "scout"), ("export.py", work / "no.html"), ("brief.py", "--since", "all")):
-            done = self.live(work, script, *args, ok=False)
-            self.assertNotEqual(done.returncode, 0, script)
-            self.assertIn("an earlier version recorded this page", done.stderr, script)
-        self.assertEqual(live(), before, "nothing is lost and nothing is added")
-        self.assertIn("Nothing is waiting on you", self.live(work, "brief.py", "--blockers").stdout, "the owner's own questions stay in reach")
+        for text, why in ((json.dumps({**state, "v": "2"}), "an earlier version recorded this page"), ("{}", "record.json cannot be read"), ("[]", "record.json cannot be read"), ("", "record.json cannot be read"),
+                          (json.dumps({**state, "v": 2})[:-40], "record.json cannot be read"), (json.dumps(state), "an earlier version recorded this page")):
+            file.write_text(text, encoding="utf-8")
+            before = live()
+            for script, *args in (("record.py",), ("record.py", "--again"), ("tell.py",), ("tell.py", "--no-record", "--print", "scout"), ("export.py", work / "no.html"), ("brief.py", "--since", "all")):
+                done = self.live(work, script, *args, ok=False)
+                self.assertNotEqual(done.returncode, 0, script)
+                self.assertIn(why, done.stderr, (script, text[:20]))
+                self.assertIn("nobody can say which words of this page were copied", done.stderr, script)
+            self.assertEqual(live(), before, "nothing is lost and nothing is added")
+            self.assertIn("Nothing is waiting on you", self.live(work, "brief.py", "--blockers").stdout, "the owner's own questions stay in reach")
         run(sys.executable, SKILL / "scripts/init.py", work, "--upgrade", env=self.env)
         self.assertIn("an earlier version recorded this page", self.live(work, "export.py", work / "no.html", ok=False).stderr, "newer scripts do not know it either")
 
@@ -409,9 +428,52 @@ class RunPage(unittest.TestCase):
         kept = keeper()
         self.assertIn("nothing forgotten and nothing recorded", self.live(work, "record.py", "--again", ok=False).stderr)
         self.assertEqual(keeper(), kept)
-        deny.write_text("faster\n")
-        self.live(work, "record.py")
+        deny.write_text("faster\n\u200b\n", encoding="utf-8")
+        self.live(work, "record.py", "--again")
         self.assertIn("•••", self.load(work, "pulse.json")["you"][-1]["text"])
+
+    def test_what_the_tools_cannot_read_they_do_not_write_over(self):
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        self.live(work, "tell.py", "--print", "scout")
+        index, book = work / "live/vault/manifest.json", work / "live/keeper/tell.json"
+        good = index.read_text(encoding="utf-8")
+        for text in (good[:-30], "", "{}"):
+            index.write_text(text, encoding="utf-8")
+            self.assertIn("nothing recorded: vault/manifest.json cannot be read", self.live(work, "record.py", ok=False).stderr)
+            self.assertEqual(index.read_text(encoding="utf-8"), text)
+        index.write_text(good, encoding="utf-8")
+        book.write_text('{"calls": [', encoding="utf-8")
+        self.assertIn("nothing told: keeper/tell.json cannot be read", self.live(work, "tell.py", ok=False).stderr, "a day's limit does not start again by accident")
+        self.assertEqual(book.read_text(encoding="utf-8"), '{"calls": [')
+        self.live(work, "record.py")
+
+    def test_no_tool_writes_through_a_link(self):
+        path, deny, other = self.claude(), self.base / "deny.txt", self.base / "mine.txt"
+        deny.write_text("nothing-yet\n")
+        work, _ = self.init("claude:" + str(path), "--deny", deny)
+        live = work / "live"
+        self.live(work, "front.py", input='{"hero": {"headline": "The home page is warm"}}')
+        (live / "front").mkdir()
+        (live / "front/own.html").write_text("<p>Homepage</p>")
+        other.write_text("mine")
+        names = [p for p in live.rglob("*") if p.is_file() and p.suffix in (".json", ".html")]
+        for p in [*names, live / "events.next.json", live / "keeper/patch.json", live / "keeper/last-scout.txt"]:
+            for link in {p.with_name(p.name + ".tmp"), p.with_suffix(".tmp"), p.with_suffix(".json.tmp"), *(() if p.is_file() else (p,))}:
+                link.symlink_to(other)
+        for name in ("pulse.json", "media.json"):  # files that every pass makes anew
+            (live / name).unlink()
+            (live / name).symlink_to(other)
+        deny.write_text("home page\n")
+        self.goes_on(path, (60, "user", "Go on"), self.says(61, f"![New]({png(self.repo / 'shots/new.png', 90)})"))
+        self.assertNotIn("warn", self.live(work, "record.py").stdout)
+        self.live(work, "front.py", input='{"hero": {"lede": "Warm."}}')
+        (self.base / "a.json").write_text('{"beats": [], "redraw": false}')
+        self.live(work, "tell.py", "--apply", "scout", self.base / "a.json")
+        self.assertEqual(other.read_text(), "mine")
+        self.assertIn("•••", (live / "front/own.html").read_text(encoding="utf-8"))
+        self.assertEqual([p.name for p in names if p.is_symlink()], [])
+        self.assertEqual([p.name for p in live.rglob(".*.tmp")], [], "nothing is left behind")
 
     def test_a_word_that_is_denied_later_leaves_the_page(self):
         deny = self.base / "deny.txt"
@@ -421,7 +483,8 @@ class RunPage(unittest.TestCase):
         (work / "live/front").mkdir()
         (work / "live/front/own.html").write_text("<p>The Home page, warm</p>")
         (self.base / "notes.html").write_text("<p>My home page</p>")
-        (work / "live/front/notes.html").symlink_to(self.base / "notes.html")
+        for name in ("notes.html", "own.html.tmp"):
+            (work / "live/front" / name).symlink_to(self.base / "notes.html")
         self.live(work, "front.py", input=json.dumps({"hero": {"headline": "The home page is warm", "media": ["a002"], "links": [{"label": "Open", "url": "https://home-page.example/"}, {"label": "Other", "url": "https://example.org/x"}]},
                                                       "blocks": [{"id": "own", "type": "html", "title": "Mine", "src": "live/front/own.html"}, {"id": "review-notes", "type": "open", "title": "Left", "items": [{"text": "The review of the home page"}]}]}))
         # words that are also names of fields, kinds or parts of ids
@@ -762,6 +825,9 @@ class RunPage(unittest.TestCase):
         self.assertEqual(family(early), "claude", "a helper of another provider is no switch")
         con = sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite")
         con.execute("update orchestration_v2_projection_threads set payload_json = json_set(payload_json, '$.modelSelection.model', 'gpt-6.2-sol') where thread_id = 'th_lead'")
+        con.commit()
+        self.live(early, "record.py")
+        self.assertEqual(family(early), "claude", "what is chosen for the next message has written nothing yet")
         con.execute("insert into orchestration_v2_projection_runs values ('r3', 'th_lead', 2, 'running', ?, null, ?)", (at(70), json.dumps({"modelSelection": {"model": "gpt-6.2-sol"}})))
         con.commit()
         con.close()
@@ -776,6 +842,19 @@ class RunPage(unittest.TestCase):
             f.write(json.dumps({"parentUuid": None, "type": "assistant", "timestamp": at(50), "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "Limit reached"}]}}) + "\n")
         same, _ = self.init("claude:" + str(path), name="same")
         self.assertEqual(family(same), "claude", "a line that the harness wrote names no model")
+        with path.open("a") as f:
+            f.write(json.dumps({"parentUuid": None, "type": "assistant", "timestamp": at(52), "message": {"role": "assistant", "content": [{"type": "text", "text": "Who am I?"}]}}) + "\n")
+        self.live(same, "record.py")
+        self.assertIn("(a model without a name, claude-opus-5-6)", self.live(same, "tell.py").stdout, "what does not say who wrote it counts as unknown")
+
+        for n, change in enumerate(("update orchestration_v2_projection_runs set payload_json = '{}' where run_id = 'r1'", "alter table orchestration_v2_projection_runs drop column payload_json")):
+            con = sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite")
+            con.execute(change)
+            con.commit()
+            con.close()
+            old, _ = self.init(thread, name=f"old-{n}")
+            self.assertEqual(family(old), "None", change)
+            self.assertIn("a model without a name", self.live(old, "tell.py").stdout)
 
     def test_any_agent_can_answer_by_hand(self):
         work, _ = self.init("claude:" + str(self.claude()))

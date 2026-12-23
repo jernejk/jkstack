@@ -582,7 +582,7 @@ def main():
     key, path = lead
     lines = complete_lines(path.read_text(errors="replace"))
     try:
-        feed = json.loads((HERE / "events.json").read_text())
+        feed = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         feed = {}
     state = {}

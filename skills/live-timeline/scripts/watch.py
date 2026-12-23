@@ -47,7 +47,8 @@ def alive():
 def start(a):
     if alive():
         sys.exit("a watcher is already running for this folder; stop it first")
-    cfg, state = tell.validate.config(), record.jload(record.STATE, None)
+    cfg = tell.validate.config()
+    state = record.ready(cfg)
     if a.tell and state and not all(tell.roles(cfg, state)):
         sys.exit(f"--tell: {tell.nobody(state)}. Without --tell the page is recorded all the same")
     STOP.unlink(missing_ok=True)

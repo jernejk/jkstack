@@ -86,7 +86,7 @@ def declare(refs, name, eid):
 
 def batch_of(path):
     try:
-        return json.loads(path.read_text()).get("batch")
+        return json.loads(path.read_text(encoding="utf-8")).get("batch")
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -131,7 +131,7 @@ def drop_skipped(draft, skipped):
 
 def apply_draft(patch):
     try:
-        draft = json.loads(DRAFT.read_text())
+        draft = json.loads(DRAFT.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise SystemExit("draft: no readable live/keeper/draft.json; run collect.py first")
     draft.pop("meta", None)
@@ -229,7 +229,7 @@ def main():
     if not isinstance(patch, dict):
         raise SystemExit("a patch is a JSON object")
     cfg = validate.config()
-    data = json.loads(FEED.read_text())
+    data = json.loads(FEED.read_text(encoding="utf-8"))
     used_draft = bool(patch.get("draft"))
     draft_batch = None
     if used_draft:
@@ -334,7 +334,7 @@ def main():
     if batch:
         data["batch"] = batch
 
-    NEXT.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    validate.put(NEXT, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     errors, warnings, _ = validate.check(NEXT, cfg)
     new_ids = {e["id"] for e in pending}
     for w in warnings:

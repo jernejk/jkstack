@@ -299,7 +299,7 @@ def t3(cfg, old):
 
 def stale_status(cfg, newest=None):
     try:
-        data = json.loads((HERE / "events.json").read_text())
+        data = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return ""
     status = (data.get("headline") or {}).get("status") or {}
@@ -358,7 +358,7 @@ def something_new(cfg, committed):
 
 def batch_of(path):
     try:
-        return json.loads(path.read_text()).get("batch")
+        return json.loads(path.read_text(encoding="utf-8")).get("batch")
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -452,7 +452,7 @@ def collect(commit=False, state_out=None, reset=False):
     pending = batch_of(DRAFT)
     if not commit and pending and pending == batch_of(STAGED):
         print(f'PENDING draft {pending}: send {{"draft": true, …}} first; this pass stages nothing new.')
-        held_draft = json.loads(DRAFT.read_text())
+        held_draft = json.loads(DRAFT.read_text(encoding="utf-8"))
         meta = held_draft.get("meta") or {}
         print(ingest.render(lead[0] if lead else "draft", held_draft, meta.get("unparsed", []), meta.get("notes", [])))
         return
@@ -518,7 +518,7 @@ def collect(commit=False, state_out=None, reset=False):
         if is_lead:
             header = ingest.split_header(lines)
             try:
-                feed = json.loads((HERE / "events.json").read_text())
+                feed = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 feed = {}
             ist = old.get("ingest", {})

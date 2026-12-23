@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import sys
 import unicodedata
 import zlib
@@ -18,6 +19,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 TARGET = HERE / "events.json"
 CONFIG = HERE / "keeper" / "config.json"
+RECORD = HERE / "keeper" / "record.json"
 KINDS = {"start", "update", "success", "breakthrough", "fail", "blocked", "nudge", "decision", "review", "spend", "sealed",
          "jk", "orchestrator"}
 STATES = {"start": {"running", "done", "failed"}, "blocked": {"open", "cleared"}}
@@ -29,7 +31,10 @@ NUMBERS = frozenset("value of from to x y".split())  # fields whose number someb
 RAW = ("title", "summary", "why", "ask")  # fields that may hold words copied as somebody wrote them; an event's "raw" names those that do
 MARKS = 2  # the version of keeper/record.json from which on the recorder writes "raw" into the events
 LOWER, UPPER = ("".join(filter(test, map(chr, range(0x530)))) for test in (str.islower, str.isupper))  # Latin, Greek and Cyrillic
-INVISIBLE = re.compile("[\u00ad\u034f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]")
+# What Unicode calls "default ignorable", and the marks for notes between the lines: nothing of it is seen on a page.
+INVISIBLE = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb"
+                       "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
+BULLET = re.compile(r"[-*+•–]\s+")  # a deny list may be written as one
 ENCODED = re.compile(r"(?<!\S)\S*%[0-9A-Fa-f]{2}\S*")  # from the start of a word only, so that a long one takes no longer than it has to
 
 
@@ -37,14 +42,89 @@ class Unreadable(SystemExit, ValueError):
     """The config or the deny list cannot be read, so nobody knows what must stay out. It ends a command with the reason, unless the caller catches it."""
 
 
+def put(path, data):
+    """Write a file whole or not at all: into a new one beside it, which then takes its place. A link that stands there is replaced, never followed."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        with open(new, "xb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+        os.replace(new, path)
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def kept(path):
+    """A file that the tools keep for themselves, as an object, or None when there is none. A damaged one stops the work: nobody can say what it held."""
+    path = Path(path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data:
+            return data
+        why = "it is empty"
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        why = str(exc)
+    raise Unreadable(f"{path.parent.name}/{path.name} cannot be read: {why}")
+
+
 def marked(state):
-    """False for a record from before MARKS: nobody can say which words of its feed were copied, so nothing of it may leave this machine."""
-    return not state or state.get("v", 1) >= MARKS
+    """True for a record from MARKS on. Of an older or a damaged one nobody can say which words of its feed were copied."""
+    return isinstance(state, dict) and isinstance(state.get("v"), int) and state["v"] >= MARKS
+
+
+def recorded():
+    """keeper/record.json, or None before the first pass. An older or damaged one stops the work, and nothing of the page may leave this machine."""
+    after = "nobody can say which words of this page were copied from messages. Start again with init.py --force, which keeps the old page beside the new one"
+    try:
+        state = kept(RECORD)
+    except Unreadable as exc:
+        raise Unreadable(f"{exc}, so {after}") from None
+    if state is not None and not marked(state):
+        raise Unreadable(f"an earlier version recorded this page, and {after}")
+    return state
+
+
+class Signs(dict):
+    """For str.translate. ™, Ⓡ and ² stand for letters or digits: each becomes a character that is neither, so that a word can end in front of it."""
+    def __missing__(self, code):
+        char = chr(code)
+        sign = (unicodedata.category(char) in ("Lm", "Nl", "No", "Sc", "Sk", "Sm", "So") or char in "ªº") and unicodedata.normalize("NFKC", char) != char
+        self[code] = got = chr(0xF0000 + code) if sign else char  # the planes for private use
+        return got
+
+
+SIGNS = Signs()
 
 
 def seen(text):
-    """A text as the eye reads it: a letter and its accent are one character, and there are no invisible ones."""
-    return text if text.isascii() else INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
+    """A text as the eye reads it: there are no invisible characters, and a letter and its accent are one."""
+    return text if text.isascii() else unicodedata.normalize("NFKC", INVISIBLE.sub("", text))
+
+
+def signed(text):
+    """The same, but "Acme™" is the word Acme and a sign, where seen() reads AcmeTM. unsigned() gives the signs back."""
+    return text if text.isascii() else unicodedata.normalize("NFKC", INVISIBLE.sub("", text).translate(SIGNS))
+
+
+def unsigned(text):
+    return re.sub("[\U000f0000-\U0010ffff]", lambda m: chr(ord(m[0]) - 0xF0000) if SIGNS.get(ord(m[0]) - 0xF0000) == m[0] else m[0], text)
+
+
+def holds(rx, text):
+    return bool(rx.search(signed(text)) or not text.isascii() and rx.search(seen(text)))
+
+
+def struck(rx, by, text):
+    """The text with `by` in the place of each term that rx finds in one of the two readings."""
+    first = signed(text)
+    got = rx.sub(by, first)
+    out = text if got == first else unsigned(got)
+    whole = seen(out)
+    last = whole if text.isascii() else rx.sub(by, whole)
+    return out if last == whole else last
 
 
 def config():
@@ -60,15 +140,22 @@ def config():
 def deny_terms(cfg):
     """(words, phrases) that must stay out."""
     deny = cfg.get("deny") or {}
-    words, phrases, path = set(), {seen(p).lower() for p in deny.get("phrases", [])}, ""
+    words, phrases, path = set(), set(), ""
+
+    def take(line, phrase=False):
+        term = " ".join(BULLET.sub("", seen(line.rstrip(" ™®©℠")).strip(), 1).split()).lower()  # "Acme™" on the list is the name Acme
+        if term.strip("-*+•–—_=#.| "):  # a line that only divides the list is no word
+            (phrases if phrase or " " in term else words).add(term)
+    for p in deny.get("phrases", []):
+        take(p, True)
     try:
         for path in deny.get("wordsFromDirs", []):
             for n in [p.name for p in Path(path).expanduser().iterdir() if p.is_dir()]:
                 words |= {w.lower() for w in re.findall(r"[^\W\d_]{4,}", seen(n)) if w.lower() not in GENERIC}
         path = deny.get("wordsFile")
         for line in Path(path).expanduser().read_text(encoding="utf-8-sig").splitlines() if path else []:
-            if line.strip() and not line.startswith("#"):
-                (phrases if " " in line.strip() else words).add(seen(line.strip()).lower())
+            if not line.startswith("#"):
+                take(line)
     except (OSError, UnicodeError) as exc:
         raise Unreadable(f"the deny list in live/keeper/config.json names {path}, which cannot be read ({getattr(exc, 'strerror', None) or 'not UTF-8 text'})") from None
     return words, phrases
@@ -102,14 +189,14 @@ def denied(value, cfg):
                 yield from texts(x, k)
         elif isinstance(v, str) and key not in CODES and not OURS.fullmatch(v) or key in NUMBERS and type(v) in (int, float):
             yield str(v)
-    return {m[0].lower() for text in texts(value) for form in {text, unquote(text)} for m in rx.finditer(seen(form))} if rx else set()
+    return {unsigned(m[0]).lower() for text in texts(value) for form in {text, unquote(text)} for way in {seen(form), signed(form)} for m in rx.finditer(way)} if rx else set()
 
 
 def hider(cfg):
     """A function that takes the denied terms out of a text, a list or an object before it reaches a file the page reads, or a model. ••• stands
     for the term, x in an id, and a link that holds one is dropped. The files under keeper/ keep the words; they are never served."""
     rx = deny_rx(cfg)
-    address = lambda m: "•••" if rx.search(seen(unquote(m[0]))) else m[0]  # %C5%A0 is a letter, too
+    address = lambda m: "•••" if holds(rx, unquote(m[0])) else m[0]  # %C5%A0 is a letter, too
 
     def hide(v, key=""):
         if isinstance(v, dict):
@@ -118,12 +205,12 @@ def hider(cfg):
             return [hide(x, key) for x in v]
         if isinstance(v, str) and key not in CODES and not OURS.fullmatch(v):
             text = ENCODED.sub(address, v)
-            if text == v and not rx.search(seen(v)):
+            if text == v and not holds(rx, v):
                 return v
             if key in ("id", "lane"):
-                name = rx.sub("x", seen(v))
-                return f"x{zlib.crc32(v.encode()):08x}" if rx.search(seen(unquote(name))) else name
-            return "" if re.match(r"https?://\S+$", v) else rx.sub("•••", seen(text))
+                name = struck(rx, "x", v)
+                return f"x{zlib.crc32(v.encode()):08x}" if holds(rx, unquote(name)) else name
+            return "" if re.match(r"https?://\S+$", v) else struck(rx, "•••", text)
         return "•••" if key in NUMBERS and type(v) in (int, float) and rx.search(str(v)) else v
     return hide if rx else lambda v, key="": v
 
@@ -168,7 +255,7 @@ def valid_id(value):
 def shut(folder, homes):
     """True for a folder that is called private or lies in one. The folders the run works in (homes) are open, wherever they are."""
     here = Path(folder).resolve()
-    home = next((h for h in homes if h == here or h in here.parents), None)
+    home = max((h for h in homes if h == here or h in here.parents), key=lambda h: len(h.parts), default=None)  # the closest decides
     temp = here.parts[1:2] == ("private",) and here.parts[2:3] in (("var",), ("tmp",), ("etc",))  # where macOS keeps /tmp
     return any(p.name.lower() == "private" and not (temp and len(p.parts) == 2) and not (home and (p == home or p in home.parents)) for p in (here, *here.parents))
 
@@ -385,9 +472,7 @@ def check(path, cfg=None):
 
 
 def install(src):
-    tmp = TARGET.with_suffix(".json.tmp")
-    tmp.write_bytes(Path(src).read_bytes())
-    os.replace(tmp, TARGET)
+    put(TARGET, Path(src).read_bytes())
 
 
 def main():

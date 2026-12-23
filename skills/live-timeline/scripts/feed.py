@@ -167,7 +167,7 @@ def update(s, state, hide=lambda v: v):
 
 def send(patch):
     """Apply a patch through patch.py. Returns the ids its refs were given; SystemExit says why nothing was installed."""
-    PATCH.write_text(json.dumps(patch, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    validate.put(PATCH, json.dumps(patch, ensure_ascii=False, indent=1) + "\n")
     done = subprocess.run([sys.executable, str(HERE / "patch.py"), "--patch", str(PATCH)], capture_output=True, text=True, encoding="utf-8")
     if done.returncode:
         raise SystemExit("patch refused: " + " | ".join((done.stdout + done.stderr).strip().splitlines()[-5:]))
@@ -190,7 +190,7 @@ def rechapter():
         e["chapter"] = chapter_of(chapters, e["time"])["id"]
     data["chapters"] = chapters
     draft = HERE / "events.next.json"
-    draft.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    validate.put(draft, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     if not validate.check(draft)[0]:
         validate.install(draft)
     draft.unlink()

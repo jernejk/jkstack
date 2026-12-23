@@ -150,9 +150,10 @@ class Film(unittest.TestCase):
 
     def test_a_record_that_does_not_say_which_words_were_copied_is_refused(self):
         state = self.live / "keeper/record.json"
-        state.write_text(json.dumps({"n": 3, "lanes": {}}))
-        self.call(FILM, "plan", self.run_dir, self.cut, ok=False, rejection="An earlier version recorded this run")
-        self.assertFalse(self.cut.exists())
+        for text in (json.dumps({"n": 3, "lanes": {}}), "{}", "[]", '{"v": 2, "n":'):
+            state.write_text(text)
+            self.call(FILM, "plan", self.run_dir, self.cut, ok=False, rejection="damaged or from an earlier version")
+            self.assertFalse(self.cut.exists())
         state.write_text(json.dumps({"v": 2, "n": 3, "lanes": {}}))
         self.plan()
 

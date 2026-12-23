@@ -61,7 +61,7 @@ def block(c, events):
 
 def main():
     args = sys.argv[1:]
-    data = json.loads((Path(__file__).resolve().parent / "events.json").read_text())
+    data = json.loads((Path(__file__).resolve().parent / "events.json").read_text(encoding="utf-8"))
     chapters = sorted(data.get("chapters", []), key=lambda c: c.get("start", ""))
     pick = [a for a in args if not a.startswith("--")]
     if pick:

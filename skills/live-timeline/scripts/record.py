@@ -72,16 +72,8 @@ def jload(path, default):
         return default
 
 
-def tsave(path, text):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
-
-
 def jsave(path, data):
-    tsave(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+    validate.put(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
 @contextlib.contextmanager
@@ -185,26 +177,23 @@ def mentions(text):
 
 def recover():
     """Take back what a pass wrote after its last save when it was killed, a torn line included: the next one reads those messages again."""
-    state = jload(STATE, {"size": 0})
+    state = validate.recorded() or {"size": 0}
     with contextlib.suppress(OSError):
         if "size" in state and SIGNALS.stat().st_size > state["size"]:
             os.truncate(SIGNALS, state["size"])
 
 
-def ready(cfg, state):
-    """Stops, before anything is written or forgotten, when nobody can say what must stay out."""
-    validate.deny_terms(cfg)
-    if not validate.marked(state):
-        raise validate.Unreadable("an earlier version recorded this page, and it did not note which words were copied from messages. "
-                                  "Start again with init.py --force, which keeps the old page beside the new one")
+def ready(cfg):
+    """The state, or None before the first pass. Stops, before anything is written or forgotten, when nobody can say what must stay out."""
+    validate.deny_rx(cfg)
+    return validate.recorded()
 
 
 class Recorder:
     def __init__(self, cfg):
         self.cfg, self.rec, self.hide = cfg, cfg.get("record") or {}, validate.hider(cfg)
-        self.state = jload(STATE, {"v": validate.MARKS, "n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [],
-                                   "checks": [], "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}})
-        ready(self.cfg, self.state)
+        self.state = ready(self.cfg) or {"v": validate.MARKS, "n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [],
+                                         "checks": [], "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}}
         recover()
         for key, empty in (("roots", []), ("homes", []), ("outside", {}), ("watched", {}), ("led", {})):
             self.state.setdefault(key, empty)
@@ -216,21 +205,27 @@ class Recorder:
     def sig(self, t, kind, lane, text="", **kw):
         self.new.append({"n": 0, "t": t, "k": kind, "lane": lane, **({"x": text} if text else {}), **{k: v for k, v in kw.items() if v}})
 
+    def cut(self, text, limit):
+        """Shorten a text. Denied words leave a long one first, because half a word at its end would not be found again."""
+        return squeeze(self.hide(text) if text and len(text) > limit else text, limit)
+
     def shut(self, folder):
         """True for a private folder that is not simply where the run lives."""
         return validate.shut(folder, [WORK.resolve(), *map(Path, self.state["homes"])])
 
     def works_in(self, folder, since=None, home=False):
         """Files from here may be taken. home: the harness says that it works here. The first of them may be private; no later one, and no edit, opens a private folder."""
-        root = root_of(str(folder), since)
-        if root and home and root not in self.state["homes"] and not (self.state["homes"] and self.shut(root)):
-            self.state["homes"].append(root)
-        if root and root not in self.state["roots"] and not self.shut(root):
-            self.state["roots"].append(root)
+        root, here = root_of(str(folder), since), str(Path(folder).resolve())
+        first = home and not self.state["homes"]
+        for own in [root, here] if root and first and root != here and validate.private_path(here, root) else [root] if root else []:  # a repository can hold the private folder
+            if home and own not in self.state["homes"] and (first or not self.shut(own)):
+                self.state["homes"].append(own)
+            if own not in self.state["roots"] and not self.shut(own):
+                self.state["roots"].append(own)
 
     def ours(self, path):
-        """True for a resolved path inside one of the run's folders, and not in one called private."""
-        root = next((r for r in (*self.given, *self.state["roots"]) if Path(r) in path.parents), None)
+        """True for a resolved path inside one of the run's folders, and not in one called private. The closest folder decides."""
+        root = max((r for r in (*self.given, *self.state["roots"]) if Path(r) in path.parents), key=len, default=None)
         return root is not None and not validate.private_path(path, root)
 
     def art(self, ref, how, t, lane, cwd=None, caption=None, final=False, watched=False):
@@ -243,7 +238,7 @@ class Recorder:
                 self.state["outside"][str(path)] = [how, t, lane, caption, final]  # taken later if the run turns out to work there
             return
         before = len(self.vault["items"])
-        item = vault.add(path, how=how, t=t, lane=lane, caption=squeeze(caption, 160) if caption else None, cfg=self.rec, m=self.vault, final=final)
+        item = vault.add(path, how=how, t=t, lane=lane, caption=self.cut(caption, 160) if caption else None, cfg=self.rec, m=self.vault, final=final)
         if item and item["id"] not in self.known_art:
             self.arts += len(self.vault["items"]) - before
             self.known_art.add(item["id"])
@@ -267,37 +262,37 @@ class Recorder:
         s["last"] = max(s.get("last") or t, t)
         text = item.get("text") or ""
         if kind == "owner":
-            asked = squeeze(item.get("asked"), KEEP["ask"])
-            s["owner"].append({"id": f"y{len(s['owner']) + 1}", "t": t, "text": squeeze(text, KEEP["owner"]), **({"asked": asked} if asked else {})})
-            self.sig(t, "you", lane, squeeze(text, KEEP["owner"]), y=s["owner"][-1]["id"], asked=asked, files=item.get("files"))
+            asked = self.cut(item.get("asked"), KEEP["ask"])
+            s["owner"].append({"id": f"y{len(s['owner']) + 1}", "t": t, "text": self.cut(text, KEEP["owner"]), **({"asked": asked} if asked else {})})
+            self.sig(t, "you", lane, self.cut(text, KEEP["owner"]), y=s["owner"][-1]["id"], asked=asked, files=item.get("files"))
         elif kind == "say":
-            s["now"][lane] = {"t": t, "text": squeeze(text, 600)}
+            s["now"][lane] = {"t": t, "text": self.cut(text, 600)}
             if lead:
-                self.sig(t, "say", lane, squeeze(text, KEEP["say"]), told=item.get("told"))
+                self.sig(t, "say", lane, self.cut(text, KEEP["say"]), told=item.get("told"))
             self.pictures(text, "shown" if lead else "reported", t, lane, cwd)
         elif kind == "final":
             if text:
-                s["now"][lane] = {"t": t, "text": squeeze(text, 600)}
-                self.sig(t, "end", lane, squeeze(text, KEEP["final"]), bad=not item.get("ok", True))
+                s["now"][lane] = {"t": t, "text": self.cut(text, 600)}
+                self.sig(t, "end", lane, self.cut(text, KEEP["final"]), bad=not item.get("ok", True))
                 self.pictures(text, "shown" if lead else "reported", t, lane, cwd, final=lead)
         elif kind == "ask":
             s["asks"] = [a for a in s["asks"] if a["text"] != text]
             if item.get("open"):
-                s["asks"].append({"t": t, "lane": lane, "text": squeeze(text, KEEP["ask"])})
-                self.sig(t, "ask", lane, squeeze(text, KEEP["ask"]))
+                s["asks"].append({"t": t, "lane": lane, "text": self.cut(text, KEEP["ask"])})
+                self.sig(t, "ask", lane, self.cut(text, KEEP["ask"]))
         elif kind == "plan":
             steps = [x for x in item.get("steps") or [] if x.get("text")]
             if steps and lead:
                 finished = sum(1 for x in steps if x["state"] in ("completed", "done"))
                 current = next((x["text"] for x in steps if x["state"] in ("in_progress", "running", "active")), "")
                 if (finished, len(steps)) != (s["plan"].get("done"), s["plan"].get("of")):
-                    self.sig(t, "plan", lane, f"{finished} of {len(steps)} steps done" + (f"; now: {squeeze(current, 120)}" if current else ""))
-                s["plan"] = {"done": finished, "of": len(steps), "now": squeeze(current, 160), "steps": [{**x, "text": squeeze(x["text"], 160)} for x in steps[:40]]}
+                    self.sig(t, "plan", lane, f"{finished} of {len(steps)} steps done" + (f"; now: {self.cut(current, 120)}" if current else ""))
+                s["plan"] = {"done": finished, "of": len(steps), "now": self.cut(current, 160), "steps": [{**x, "text": self.cut(x["text"], 160)} for x in steps[:40]]}
         elif kind == "note" and text == "context compacted":
             s["counts"].setdefault(lane, {"tools": 0, "edits": 0, "commits": 0, "failed": 0})
             s["counts"][lane]["compactions"] = s["counts"][lane].get("compactions", 0) + 1
         elif kind == "note":
-            self.sig(t, "note", lane, squeeze(text, KEEP["note"]))
+            self.sig(t, "note", lane, self.cut(text, KEEP["note"]))
         elif kind == "tool":
             self.tool(item, t, lane, cwd)
 
@@ -331,7 +326,7 @@ class Recorder:
         quiet = quiet_commit(command, out) if not named and item.get("ok") else []
         for subject, sha in named or quiet:
             count["commits"] += 1
-            self.ship(t, lane, "commit", squeeze(subject, 140) or "A commit", None, sha)
+            self.ship(t, lane, "commit", self.cut(subject, 140) or "A commit", None, sha)
         if re.search(r"\bgh pr (create|merge)\b", command) and item.get("ok"):
             url = PULL.search(out)
             self.ship(t, lane, "pr", "PR merged" if "merge" in command else "PR opened", url[0] if url else None)
@@ -432,7 +427,7 @@ class Recorder:
                 continue
             text = own.read_text(encoding="utf-8", errors="replace")
             if validate.denied(text, self.cfg):
-                tsave(own, self.hide(text))
+                validate.put(own, self.hide(text))
 
     def lanes(self, batch, spec):
         s = self.state
@@ -603,8 +598,12 @@ def main():
         print(digest(rows(a.after), a.digest))
         return
     cfg = validate.config()
+    try:
+        state = ready(cfg) or {}
+    except validate.Unreadable as exc:
+        sys.exit(f"{'nothing forgotten and ' if a.again else ''}nothing recorded: {exc}")
     rec = cfg.setdefault("record", {})
-    homes = [WORK.resolve(), *map(Path, jload(STATE, {}).get("homes") or [])]
+    homes = [WORK.resolve(), *map(Path, state.get("homes") or [])]
     for key, given in (("sources", a.source), ("watch", a.watch), ("roots", a.root)):
         for value in given:
             if key == "sources":
@@ -620,10 +619,6 @@ def main():
         jsave(validate.CONFIG, cfg)
     with alone():
         if a.again:
-            try:
-                ready(cfg, jload(STATE, {}))
-            except validate.Unreadable as exc:
-                sys.exit(f"nothing forgotten and nothing recorded: {exc}")
             for path in (STATE, SIGNALS):
                 path.unlink(missing_ok=True)
         print(once(whole=True))

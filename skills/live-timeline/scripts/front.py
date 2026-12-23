@@ -365,9 +365,7 @@ def apply(patch, lenient=False, by=None):
     m = vault.load()
     if m["items"]:
         vault.refresh(m, want=used(front), auto=(validate.config().get("record") or {}).get("show", 24))
-    tmp = FRONT.with_suffix(".tmp")
-    tmp.write_text(json.dumps(front, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, FRONT)
+    validate.put(FRONT, json.dumps(front, ensure_ascii=False, indent=1) + "\n")
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     with open(HISTORY, "a", encoding="utf-8") as f:
         f.write(json.dumps({"t": t, "patch": patch}, ensure_ascii=False) + "\n")

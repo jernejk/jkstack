@@ -519,11 +519,13 @@ class Pass:
     def __init__(self):
         self.cfg = validate.config()
         self.set = {**LIMITS, **(self.cfg.get("tell") or {})}
-        self.book = load(STATE, {"read": 0, "calls": [], "told": [], "seen": [], "redraws": []})
-        self.s, self.pulse = load(record.STATE, None), load(record.PULSE, None)
+        try:
+            self.book = validate.kept(STATE) or {"read": 0, "calls": [], "told": [], "seen": [], "redraws": []}
+        except validate.Unreadable as exc:
+            sys.exit(f"nothing told: {exc}. It says what the models used today; move it away to count anew")
+        self.s, self.pulse = record.ready(self.cfg), load(record.PULSE, None)
         if not self.s or not self.pulse:
             sys.exit("nothing recorded yet; run live/record.py first")
-        record.ready(self.cfg, self.s)
         self.rows = record.rows()
         self.scout, self.teller = roles(self.cfg, self.s)
 
@@ -559,7 +561,7 @@ class Pass:
         finally:
             call["sec"] = round(time.time() - began, 1)
             record.jsave(STATE, self.book)
-        (KEEPER / f"last-{what}.txt").write_text(text, encoding="utf-8")
+        validate.put(KEEPER / f"last-{what}.txt", text)
         return answer_of(text)
 
     @staticmethod

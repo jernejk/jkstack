@@ -62,7 +62,7 @@ def main():
     ap.add_argument("--since", default="2h")
     ap.add_argument("--blockers", action="store_true")
     a = ap.parse_args()
-    d = json.loads(FEED.read_text())
+    d = json.loads(FEED.read_text(encoding="utf-8"))
     run = d.get("run") or d.get("night") or {}
     ev = sorted(d["events"], key=lambda e: t(e["time"]))
     now = datetime.now(t(ev[-1]["time"]).tzinfo) if ev else datetime.now().astimezone()
@@ -82,9 +82,7 @@ def main():
         return
 
     # An update is for somebody else: words that were copied as somebody typed them stay out of all of it.
-    state = HERE / "keeper/record.json"
-    if state.is_file() and not validate.marked(json.loads(state.read_text(encoding="utf-8"))):
-        sys.exit("an earlier version recorded this page, and it did not note which words were copied from messages: start again with init.py --force and record it anew")
+    validate.recorded()
     typed = {e["id"] for e in ev if "title" in (e.get("raw") or [])}
     ev = [unsaid(e, run.get("owner")) for e in ev]
     blockers = [e for e in ev if e["kind"] in ("blocked", "blocker") and e.get("state") != "cleared"]

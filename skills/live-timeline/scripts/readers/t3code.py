@@ -47,11 +47,11 @@ def folders(con, ids, path):
 
 
 def led_by(con, tid):
-    """The models of all runs of a thread: its owner can switch from one provider to another."""
+    """The model of each run of a thread, None where T3 does not say: its owner can switch from one provider to another."""
     try:
-        return [r[0] for r in con.execute(f"select json_extract(payload_json,'$.modelSelection.model') from {T}runs where thread_id=? order by ordinal", (tid,)) if r[0]]
+        return [r[0] for r in con.execute(f"select json_extract(payload_json,'$.modelSelection.model') from {T}runs where thread_id=? order by ordinal", (tid,))]
     except sqlite3.Error:  # another version of T3 may keep it elsewhere
-        return []
+        return [None]
 
 
 def back(stamp, seconds=5):
@@ -98,7 +98,7 @@ def _read(con, ref, cursor, opts, path):
         last = runs[-1]["status"] if runs else "completed"
         ended = None if busy else runs[-1]["completed_at"] if runs and runs[-1]["completed_at"] else row["updated_at"]
         model = (info.get("modelSelection") or {}).get("model")
-        for m in [*led_by(con, tid), model] if lead else []:
+        for m in (led_by(con, tid) or [model]) if lead else []:  # what is only chosen for the next run has written nothing yet
             met(me, m)
         batch.lane(lane, name=title[tid], short="Lead" if lead else short(title[tid], common), model=model, models=me.get("models"), thread=tid, lead=lead or None,
                    parent=None if lead else known.get((info.get("lineage") or {}).get("parentThreadId"), {}).get("lane", "lead"),

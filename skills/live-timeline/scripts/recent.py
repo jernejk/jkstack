@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-data = json.loads((Path(__file__).resolve().parent / "events.json").read_text())
+data = json.loads((Path(__file__).resolve().parent / "events.json").read_text(encoding="utf-8"))
 n = int(sys.argv[1]) if len(sys.argv) > 1 else 12
 replaced = {e.get("supersedes") for e in data.get("events", [])}
 events = [e for e in data.get("events", []) if e["id"] not in replaced]

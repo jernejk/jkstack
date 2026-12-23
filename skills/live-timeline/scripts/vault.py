@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -61,10 +62,7 @@ def looks_right(path, kind):
 
 def load():
     """The manifest. "rev" goes up with every change to an item; live/media.json says which rev it was made from."""
-    try:
-        return json.loads(MANIFEST.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"v": 1, "rev": 0, "items": []}
+    return validate.kept(MANIFEST) or {"v": 1, "rev": 0, "items": []}
 
 
 def shown():
@@ -81,19 +79,20 @@ def behind(m):
 
 
 def save(m):
-    VAULT.mkdir(parents=True, exist_ok=True)
-    tmp = MANIFEST.with_suffix(".tmp")
-    tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, MANIFEST)
+    validate.put(MANIFEST, json.dumps(m, ensure_ascii=False, indent=1) + "\n")
 
 
 def clone(src, dst):
-    """Copy-on-write where the filesystem can, a plain copy elsewhere."""
+    """Copy-on-write where the filesystem can, a plain copy elsewhere. The copy takes its place when it is whole."""
     dst.parent.mkdir(parents=True, exist_ok=True)
+    new = dst.with_name(f".{secrets.token_hex(4)}-{dst.name}")
     flag = {"darwin": ["-c"], "linux": ["--reflink=auto"]}.get(sys.platform)
-    if flag and subprocess.run(["cp", *flag, str(src), str(dst)], capture_output=True).returncode == 0:
-        return
-    shutil.copyfile(src, dst)
+    try:
+        if not flag or subprocess.run(["cp", *flag, str(src), str(new)], capture_output=True).returncode:
+            shutil.copyfile(src, new)
+        os.replace(new, dst)
+    finally:
+        new.unlink(missing_ok=True)
 
 
 def digest(path):
@@ -380,9 +379,7 @@ def refresh(m, want=(), auto=24, clip_mb=60, hide=None):
                 items.append(hide(old[i]))
     items.sort(key=lambda i: i["t"])
     save(m)  # with the pairs it measured
-    tmp = PUBLIC.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"v": 1, "rev": m.get("rev", 0), "backedUp": len(m["items"]), "items": items}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, PUBLIC)
+    validate.put(PUBLIC, json.dumps({"v": 1, "rev": m.get("rev", 0), "backedUp": len(m["items"]), "items": items}, ensure_ascii=False, indent=1) + "\n")
     return items
 
 
