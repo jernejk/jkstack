@@ -94,7 +94,8 @@ export function plan(film, music) {
     const marks = kind.marks(n - last, 1 / pace), from = marks.say?.[0] ?? marks.answer ?? (s.asked ? half(asked(s) / pace) : 0), total = s.say.reduce((a, t) => a + words(t) + 2, 0)
     let past = 0; marks.say = DRAWN.has(s.type) ? s.say.map((t, j) => j ? n - last : 0) : s.say.map(t => { const b = from + half((n - from) * past / total); past += words(t) + 2; return b })
     Object.assign(marks, s.at)
-    const seconds = b => at(beat + b) - (scenes.length ? at(beat) : 0)
+    // A song may take a moment to its first beat. What stands at the start of the first scene does not wait for it.
+    const seconds = b => scenes.length ? at(beat + b) - at(beat) : b > 0 ? at(b) : 0
     s.marks = Object.fromEntries(Object.entries(marks).map(([k, v]) => [k, Array.isArray(v) ? v.map(seconds) : seconds(v)]))
     s.from = beat; s.n_beats = n; s.t0 = t0; beat += n; s.t1 = at(beat); s.d = s.t1 - s.t0; s.pace = pace
     scenes.push(s)

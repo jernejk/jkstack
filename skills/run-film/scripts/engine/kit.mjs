@@ -88,12 +88,15 @@ export function makeKit(ctx, T, media, frame) {
     const m = s.match(/\*(\W*)$/), hot = on; if (m) { on = false; s = s.replace(/\*(\W*)$/, '$1') }
     return {s, hot} }) }).filter(r => r.length)
   const wrap = (row, space, width) => { const rows = [[]]; let x = 0; for (const w of row) { if (x && x + w.w > width) { rows.push([]); x = 0 } rows.at(-1).push(w); x += w.w + space } return rows }
+  // A word that is wider than the whole line at the smallest size would run off the picture, so it is cut where the line ends.
+  const cut = (row, width) => row.flatMap(w => { if (w.w <= width) return [w]; const got = []; let s = ''; for (const c of w.s) { if (s && ctx.measureText(s + c).width > width) { got.push(s); s = '' } s += c } return [...got, s].map(q => ({s: q, hot: w.hot, w: ctx.measureText(q).width})) })
   // Finds the largest size at which the words fit, and lines of about equal length.
   g.fit = (text, {size = 110, least = 60, width = 1700, lines = 2, role = 'head', lead = 1.08} = {}) => {
     const parts = parse(text); let rows, z = size, space
     for (;; z = Math.max(least, z - 4)) {
       g.font(role, z); space = ctx.measureText(' ').width
       for (const r of parts) for (const w of r) w.w = ctx.measureText(w.s).width
+      const over = z <= least && parts.flat().find(w => w.w > width); if (over) { small.set(over.s.slice(0, 60), 'a word wider than its line'); parts.forEach((r, i) => { parts[i] = cut(r, width) }) }
       rows = parts.flatMap(r => { const n = wrap(r, space, width).length; let a = width / 3, b = width; for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (wrap(r, space, m).length <= n) b = m; else a = m } return wrap(r, space, b) })
       if ((rows.length <= lines && rows.every(r => r.reduce((s, w) => s + w.w + space, -space) <= width + 1)) || z <= least) break
     }

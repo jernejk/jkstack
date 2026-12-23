@@ -1,17 +1,19 @@
 // Drafts a whole film from a run folder of the live-timeline skill, without a model: the page's blocks are already findings, its calls
 // already say what the owner's words changed, and the recorder already has the time left. What comes out is film.json, for an agent to edit.
-import {constants, copyFileSync, existsSync, mkdirSync, statSync} from 'node:fs'
+import {constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync} from 'node:fs'
 import {basename, extname, isAbsolute, join, relative, resolve} from 'node:path'
 import {createHash} from 'node:crypto'
-import {ff, load, probe, Stop} from './tools.mjs'
+import {ff, load, probe, Stop, whole, within} from './tools.mjs'
 import {mediaOf, plan, words} from './plan.mjs'
 import {decode, music} from './sound.mjs'
 
 const list = v => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]
+// An id becomes the name of a file, so it may hold nothing else. And a record leads to files of its own run, never out of it.
+const ID = /^[a-z0-9][\w-]{0,63}$/i, proper = m => ID.test(m?.id ?? '')
 export function record(run) {
   const live = join(run, 'live'); if (!existsSync(join(live, 'events.json'))) throw new Stop(`${run} is not a run folder of live-timeline (no live/events.json). Make one with its init.py, or write film.json by hand.`)
   const events = load(join(live, 'events.json')), front = load(join(live, 'front.json'), {}), pulse = load(join(live, 'pulse.json'), {}), shown = load(join(live, 'media.json'), {items: []}).items, kept = load(join(live, 'vault/manifest.json'), {items: []}).items, config = load(join(live, 'keeper/config.json'), {})
-  const media = Object.fromEntries(shown.map(m => [m.id, {...m, path: join(run, m.src ?? '')}])); for (const m of kept) if (existsSync(join(live, 'vault', m.file))) media[m.id] = {...media[m.id], ...m, caption: media[m.id]?.caption ?? m.caption, path: join(live, 'vault', m.file)}
+  const media = Object.fromEntries(shown.filter(proper).map(m => [m.id, {...m, path: within(run, m.src ?? '')}])); for (const m of kept.filter(proper)) { const path = within(join(live, 'vault'), m.file ?? ''); if (path) media[m.id] = {...media[m.id], ...m, caption: media[m.id]?.caption ?? m.caption, path} }
   for (const [id, text] of Object.entries(front.captions ?? {})) if (media[id]) media[id].caption = text
   return {run, live, events, front, pulse, media, config, owner: events.run?.owner ?? 'the owner', tz: events.run?.tz}
 }
@@ -63,11 +65,16 @@ function fromBlock(b, r) {
 }
 const WORTH = {words: 9, hunt: 9, grow: 9, wipe: 8, count: 8, fork: 7, show: 6, listen: 6, pair: 6, trend: 6, flow: 5, code: 5, list: 4}
 
-// The time left: from the page's outlook when somebody thought about it, else from the recorder's own range.
+// The time left: from the page's outlook when somebody thought about it, else from the recorder's own range. An outlook whose last minute
+// has passed was wrong. Then nothing it says about the time, the phase or the next steps counts any more.
+export function outlook(r) {
+  const o = r.front.outlook ?? {}, at = Date.parse(o.at ?? r.front.asOf ?? r.pulse.asOf), over = o.high !== undefined && Date.parse(r.pulse.asOf ?? o.at) >= at + o.high * 60000
+  return over ? {over: Math.round((Date.parse(r.pulse.asOf) - at) / 60000), options: o.options} : {...o, at}
+}
 export function ahead(r) {
-  const o = r.front.outlook ?? {}, p = r.pulse.pace ?? {}, low = o.low ?? p.low, high = o.high ?? p.high; if (low === undefined || high === undefined) return null
-  const written = o.at ? Date.parse(o.at) : Date.parse(r.pulse.asOf), now = Date.parse(r.pulse.asOf ?? o.at), late = Math.max(0, (now - written) / 60000), open = (r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead)
-  return {start: r.pulse.run?.start, now: new Date(now).toISOString(), low: Math.max(5, Math.round(low - late)), high: Math.max(15, Math.round(high - late)), hint: o.low === undefined ? 'a loose guess, right about 3 times in 4' : 'a loose guess', lanes: open.slice(0, 5).map(l => ({id: l.id, name: brief(l.short ?? l.name, 3).replace(/ …$/, ''), since: l.start, late: now - Date.parse(l.start) < 90 * 60000 || undefined}))}
+  const o = outlook(r), p = r.pulse.pace ?? {}, low = o.low ?? p.low, high = o.high ?? p.high; if (low === undefined || high === undefined) return null
+  const now = Date.parse(r.pulse.asOf ?? o.at), late = o.low === undefined ? 0 : Math.max(0, (now - o.at) / 60000), open = (r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead)
+  return {start: r.pulse.run?.start, now: new Date(now).toISOString(), low: Math.max(5, Math.round(low - late)), high: Math.max(15, Math.round(high - late)), hint: 'a loose guess', lanes: open.slice(0, 5).map(l => ({id: l.id, name: brief(l.short ?? l.name, 3).replace(/ …$/, ''), since: l.start, late: now - Date.parse(l.start) < 90 * 60000 || undefined}))}
 }
 export function draft(r, {kind, title} = {}) {
   const {front, pulse, events} = r, done = pulse.run?.state === 'done' || events.run?.done, so = (kind ?? (done ? 'recap' : 'so-far')) === 'so-far', at = pulse.asOf ?? new Date().toISOString(), zone = offset(r.tz, at), you = Object.fromEntries((pulse.you ?? []).map(y => [y.id, y.t])), notes = []
@@ -94,7 +101,7 @@ export function draft(r, {kind, title} = {}) {
   const mixed = []; for (let i = 0; i < Math.max(asks.length, picked.length); i++) { if (asks[i]) mixed.push(asks[i]); if (picked[i]) mixed.push(picked[i].s) } mixed.forEach(add)
   if (last && !so) add(last.s)
   if (so) {
-    const a = ahead(r), o = front.outlook ?? {}
+    const a = ahead(r), o = outlook(r); if (o.over) notes.push(`The outlook on the page has run out: it was written ${o.over} minutes before the newest facts and promised an earlier end. The road shows the recorder's own range. "python3 live/tell.py" writes a new outlook.`)
     // The worst thing that is open comes right before the road: it is what could still change the plan.
     if (last) { const heavy = i => ({fail: 0, risk: 0, ask: 0, unknown: 1}[i.kind] ?? 2), items = [...last.b.items].sort((x, y) => heavy(x) - heavy(y)).slice(0, 3).map(i => ({text: brief(i.text, 12), kind: i.kind ?? 'unknown'})); add({from: last.b.id, type: 'list', items, say: say(last.b.title ?? 'What is still open', 8)}) }
     if (a) add({type: 'road', ...a, next: (o.left ?? []).filter(l => ['next', 'maybe'].includes(l.state)).slice(0, 3).map(l => short(l.text)), say: [{finishing: '*Finishing up*.', building: '*Still building*, not finishing up.', starting: '*Just started*.', waiting: '*Waiting for you*.'}[o.phase ?? pulse.pace?.phase] ?? 'Work goes on, *at a steady pace*.', ...say(o.why, 13)]})
@@ -120,21 +127,28 @@ function shape(file, sec) {
   return v.map(x => Math.round(Math.sqrt(x / top) * 100) / 100)
 }
 // Copies what a film uses into its own folder and writes down size and length. Ids come from the run's vault; a path may name any other file.
+// A copy never lands on a file that it did not make itself: somebody's own picture, or a copy that was edited here, keeps its place.
+const stamp = file => { const s = lstatSync(file, {throwIfNoEntry: false}); return s && `${s.size}-${Math.round(s.mtimeMs)}` }
+const same = (a, b) => { const [x, y] = [a, b].map(f => lstatSync(f, {throwIfNoEntry: false})); return !!x?.isFile() && !!y?.isFile() && x.size === y.size && x.size < 2 ** 30 && readFileSync(a).equals(readFileSync(b)) }
 export function gather(film, folder, r, known = {}) {
-  const table = {}, wrong = [], dir = join(folder, 'media'); mkdirSync(dir, {recursive: true})
+  const table = {}, wrong = []; mkdirSync(join(folder, 'media'), {recursive: true}); if (!within(folder, 'media')) throw new Stop(`${join(folder, 'media')} leads out of the film's folder. Copies go in there, so make it a real folder.`)
   const uses = [...(film.scenes ?? []).filter(s => !s.off).flatMap(s => [...mediaOf(s), ...(s.hear && s.hear !== true ? [typeof s.hear === 'string' ? {id: s.hear} : s.hear] : [])]), ...(film.hero ? [typeof film.hero === 'string' ? {id: film.hero} : film.hero] : [])]
   const heard = new Set((film.scenes ?? []).filter(s => s.type === 'listen' && !s.off).flatMap(s => mediaOf(s).map(m => m.id)))
   for (const id of new Set(uses.map(u => u.id))) {
     const m = r?.media[id], path = m?.path ?? [isAbsolute(id) ? id : null, join(folder, id), r && join(r.run, id)].filter(Boolean).find(existsSync), there = path && existsSync(path) ? statSync(path) : null, seen = there && {bytes: there.size, at: Math.round(there.mtimeMs)}
     // What is known about a file holds until the file changes. When the run has moved away, the copy in this folder is enough.
-    const old = known[id]; if (old && existsSync(join(folder, old.file)) && (old.wave || !heard.has(id)) && (!seen || (old.bytes === seen.bytes && old.at === seen.at))) { table[id] = {...old, ...(m?.caption ? {caption: m.caption} : {})}; continue }
+    const old = known[id]; if (old && within(folder, old.file ?? '') && (old.wave || !heard.has(id)) && (!seen || (old.bytes === seen.bytes && old.at === seen.at))) { table[id] = {...old, ...(m?.caption ? {caption: m.caption} : {})}; continue }
     if (!seen) { wrong.push(`no picture, clip or sound "${id}"${r ? ' in the run: python3 live/vault.py lists them' : ''}`); continue }
     let info; try { info = probe(path) } catch { wrong.push(`${id}: cannot be read`); continue }
-    const inside = !relative(resolve(folder), resolve(path)).startsWith('..'), odd = info.kind === 'image' && (!/\.(png|jpe?g|webp|avif)$/i.test(path) || info.w > 4096 || info.h > 8192), name = m ? id : createHash('sha1').update(resolve(path)).digest('hex').slice(0, 8) + '-' + basename(path, extname(path)).replace(/[^\w-]+/g, '-').slice(0, 40)
-    let file = inside && !odd ? relative(resolve(folder), resolve(path)) : 'media/' + name + (odd ? '.png' : extname(path).toLowerCase())
-    if (odd) { ff(['-v', 'error', '-y', '-i', path, '-frames:v', '1', '-vf', "scale='min(3840,iw)':-2", join(folder, file)]); info = probe(join(folder, file)) } else if (!inside) copyFileSync(path, join(folder, file), constants.COPYFILE_FICLONE)
+    const here = within(folder, path), odd = info.kind === 'image' && (!/\.(png|jpe?g|webp|avif)$/i.test(path) || info.w > 4096 || info.h > 8192), kept = here && !odd, name = m ? id : createHash('sha1').update(resolve(path)).digest('hex').slice(0, 8) + '-' + basename(path, extname(path)).replace(/[^\w-]+/g, '-').slice(0, 40), end = odd ? '.png' : extname(path).toLowerCase()
+    let file = kept ? relative(realpathSync(folder), here) : `media/${name}${end}`, copy
+    if (!kept) {
+      const place = () => join(folder, file), free = () => { const now = stamp(place()); return !now || (old?.copy === now && old.file === file) || (!odd && same(place(), path)) }
+      for (let n = 2; !free(); n++) file = `media/${name}-${n}${end}`
+      if (odd || !same(place(), path)) whole(place(), next => odd ? ff(['-v', 'error', '-y', '-i', path, '-frames:v', '1', '-vf', "scale='min(3840,iw)':-2", next]) : copyFileSync(path, next, constants.COPYFILE_FICLONE)); if (odd) info = probe(place()); copy = stamp(place())
+    }
     if (info.kind === 'audio' || (info.sound && heard.has(id))) info.wave = shape(join(folder, file), info.sec)
-    table[id] = {file: file.split('\\').join('/'), ...info, ...seen, ...(m?.caption ? {caption: m.caption} : {})}
+    table[id] = {file: file.split('\\').join('/'), ...info, ...seen, ...(copy ? {copy} : {}), ...(m?.caption ? {caption: m.caption} : {})}
   }
   return {table, wrong}
 }

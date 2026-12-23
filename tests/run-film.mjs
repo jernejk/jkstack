@@ -3,14 +3,15 @@
 // Needs ffmpeg with ffprobe. The checks that draw need a Chrome, Chromium or Edge and are skipped without one.
 import {after, before, describe, test} from 'node:test'
 import assert from 'node:assert/strict'
-import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {spawn, spawnSync} from 'node:child_process'
+import {createServer} from 'node:http'
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), SKILL = join(ROOT, 'skills/run-film'), CLI = join(SKILL, 'scripts/film.mjs'), engine = f => import(join(SKILL, 'scripts/engine', f))
-const {clock, cues, DRAWN, mediaOf, plan, SCENES, words} = await engine('plan.mjs'), {brief, lift, short} = await engine('draft.mjs'), {chrome, ff, probe} = await engine('tools.mjs'), {beats, music} = await engine('sound.mjs'), {words_} = await engine('check.mjs')
+const {clock, cues, DRAWN, mediaOf, plan, SCENES, words} = await engine('plan.mjs'), {ahead, brief, draft, gather, lift, record: read, short} = await engine('draft.mjs'), {chrome, ff, probe} = await engine('tools.mjs'), {beats, heardIn, mix, music} = await engine('sound.mjs'), {words_} = await engine('check.mjs')
 const have = bin => spawnSync(bin, ['-version']).status === 0, FF = have('ffmpeg') && have('ffprobe'); let CHROME = true; try { chrome() } catch { CHROME = false }
 const film = (args, {ok = true, env} = {}) => { const r = spawnSync(process.execPath, [CLI, ...args.map(String)], {encoding: 'utf8', timeout: 240000, env: {...process.env, ...env}}); if (ok) assert.equal(r.status, 0, r.stdout + r.stderr); return r }
 const json = file => JSON.parse(readFileSync(file, 'utf8')), at = min => new Date(Date.parse('2026-11-20T09:00:00Z') + min * 60000).toISOString()
@@ -99,6 +100,15 @@ describe('the draft', {skip: !FF && 'needs ffmpeg'}, () => {
     const live = join(tmp, 'later'); record(live); const p = join(live, 'live/front.json'), d = json(p); d.calls[1].did = 'The box stays above the keyboard, 20 minutes later.'; writeFileSync(p, JSON.stringify(d)); film(['new', live])
     assert.equal(json(join(live, 'film/film.json')).scenes.find(s => s.from === 'y2').until, new Date(at(80)).toISOString())
   })
+  test('an outlook that has run out gives way to the recorder', () => {
+    const r = {events: {run: {title: 'x'}}, media: {}, front: {outlook: {phase: 'finishing', low: 10, high: 30, at: at(0), why: 'One review is left.', advice: 'wrap', left: [{text: 'Merge the fix', state: 'next'}], options: {run: {get: 'All of it.'}, wrap: {get: 'What works.'}}}}, pulse: {asOf: at(180), pace: {phase: 'building', low: 90, high: 180}, run: {start: at(-60), state: 'running'}}}
+    let a = ahead(r); assert.deepEqual([a.low, a.high], [90, 180]); const {film: f, notes} = draft(r), road = f.scenes.find(s => s.type === 'road'), text = JSON.stringify(f.scenes); assert.match(road.say[0], /Still building/); assert.equal(road.next, undefined); assert.doesNotMatch(text, /One review is left|"pick"/); assert.match(notes.join(), /has run out.*180 minutes/)
+    r.pulse.asOf = at(15); a = ahead(r); assert.deepEqual([a.low, a.high], [5, 15], 'one that still holds counts, less the time that passed')
+  })
+  test('starting over keeps the film.json of before', () => {
+    const f = join(tmp, 'over'); film(['new', run, '--out', f]); const d = json(join(f, 'film.json')); d.title = 'Mine'; writeFileSync(join(f, 'film.json'), JSON.stringify(d)); film(['new', run, '--out', f, '--force'])
+    const old = readdirSync(f).filter(n => n.startsWith('film-before-')); assert.equal(old.length, 1); assert.equal(json(join(f, old[0])).title, 'Mine'); assert.equal(json(join(f, 'film.json')).title, 'Quickfind')
+  })
   test('a folder that is no run says what to do', () => { const r = film(['new', tmp], {ok: false}); assert.equal(r.status, 1); assert.match(r.stderr, /not a run folder/); assert.ok(!r.stderr.includes('at record')) })
 })
 
@@ -117,6 +127,28 @@ describe('the checks', () => {
     const so = {asOf: new Date().toISOString()}, road = {type: 'road', now: so.asOf, low: 5, high: 9, say: 'Soon'}; assert.match(see([{type: 'show', media: 'a1', say: 'New'}, open, road], so), /a1 is from "Bell", still at work/); assert.equal(see([{type: 'show', media: 'a1', tag: 'Being built', say: 'New'}, {type: 'show', media: 'a2', say: 'Old'}, open, road], so), '')
     assert.match(look([{type: 'hunt', suspects: [{text: 'x', verdict: 'cause'}], say: 'Why'}]), /one suspect/)
   })
+  test('every string of a scene counts, also between stars and in a scene of its own', () => {
+    const deny = {deny: ['umbrella corp', 'Zed']}, hit = scene => assert.match(look([scene], {}, deny), /1 word of your private list is in scene 1/, JSON.stringify(scene))
+    hit({type: 'words', asked: {text: 'make it red', who: 'Umbrella Corp'}, say: 'It is'}); hit({type: 'words', say: 'For Umbrella *Corp* it is'}); hit({type: 'words', say: 'Umbrella|Corp'})
+    hit({type: 'choices', options: [{title: 'Go on', line: 'All', short: 'For Umbrella Corp'}, {title: 'Stop'}]}); hit({type: 'flow', nodes: [{id: 'a', label: 'Box', group: 'Umbrella Corp'}, {id: 'b', label: 'Cache'}]}); hit({type: 'fork', options: [{label: 'One', note: 'as Umbrella Corp wants'}, {label: 'Two'}]})
+    hit({type: 'trend', unit: 'Umbrella Corp points', points: [{x: 'Mon', y: 1}, {x: 'Tue', y: 2}]}); hit({type: 'listen', after: 'a', labels: ['Umbrella Corp'], say: 'x'}); hit({type: 'words', say: 'Ask Zed'}); assert.match(look([{type: 'wall', deep: [{er: {still: 'Umbrella Corp'}}], seconds: 3}], {own: 'x.mjs'}, deny), /private list/)
+    assert.equal(look([{type: 'words', say: 'It was zedified, not by a corp'}], {}, deny), '', 'three letters have to stand alone'); assert.match(look([{type: 'words', say: 'fine'}], {title: 'Umbrella Corp'}, deny), /in the title/)
+    const f = join(tmp, 'module'); mkdirSync(f); writeFileSync(join(f, 'x.mjs'), "const who = 'Umbrella Corp'"); assert.match(look([{type: 'words', say: 'fine'}], {own: 'x.mjs'}, {...deny, folder: f}), /in x\.mjs/)
+  })
+  test('a list of private words that is not there stops the work', {skip: !FF && 'needs ffmpeg'}, () => {
+    const f = join(tmp, 'listed'), words = join(tmp, 'words.txt'); film(['new', run, '--out', f]); for (const list of [['--words', join(tmp, 'gone.txt')], ['--words']]) { const r = film(['plan', f, ...list], {ok: false}); assert.equal(r.status, 1); assert.match(r.stderr, /--words/) }
+    writeFileSync(words, '# mine\nQuickfind\n'); assert.match(film(['plan', f, '--words', words]).stdout, /1 word of your private list is in the title, scene 1/)
+    const own = join(tmp, 'denied'); record(own); writeFileSync(join(own, 'live/keeper/config.json'), JSON.stringify({deny: {wordsFile: join(tmp, 'gone.txt')}})); const r = film(['new', own], {ok: false}); assert.equal(r.status, 1); assert.match(r.stderr, /knows what must stay out/)
+  })
+  test('a quote is whole words out of one message', () => {
+    const r = {front: {}, pulse: {you: [{t: at(0), text: 'Unsafe to release today, so wait.'}, {t: at(9), text: "It is not ready yet. Don't ship it, and make the bell louder."}]}, events: {}, media: {}}, see = text => { const f = {scenes: [{type: 'words', asked: {text, who: 'Kim'}, say: 'Done'}], media: {}}; return words_(f, plan(f, null), r).look.join('\n') }
+    assert.match(see('safe to release today'), /not Kim's exact words/); assert.match(see('so wait … ready yet'), /not in one message/); assert.match(see('ready yet'), /wrote "not".*opposite/); assert.match(see('ship it'), /wrote "don t"/); assert.equal(see('Unsafe to release today'), ''); assert.equal(see('make the bell louder'), '')
+  })
+  test('a number needs the record, a time stamp is no number', () => {
+    const r = {front: {asOf: '2026-11-20T09:36:47Z', blocks: [{items: [{from: 24, to: 27}]}], note: 'It took 20.83 s and 1,204 tries, id 5e1f0c2a-77aa-4474-8b3d-9c0de1f2a3b4.'}, pulse: {asOf: at(130), run: {start: at(0)}}, events: {}, media: {}}, see = (...scenes) => { const f = {zone: 600, scenes, media: {}}; return words_(f, plan(f, null), r).look.join('\n') }
+    assert.match(see({type: 'count', items: [{label: 'roofs', from: 24, to: 98765}]}), /98765 for "roofs"/); assert.match(see({type: 'trend', points: [{x: 'Mon', y: 24}, {x: 'Tue', y: 555}]}), /555 for "Tue"/); assert.match(see({type: 'list', items: [{text: 'All 47 passed', kind: 'done'}], say: 'x'}), /47 in/); for (const n of ['36 tests', '4474 tests', '2026 tests']) assert.match(see({type: 'words', say: n}), /not in the record/, n)
+    assert.equal(see({type: 'count', items: [{label: 'roofs', from: 24, to: 27, of: 27}]}, {type: 'words', say: '1,204 tries in 20.8 s, about 21'}, {type: 'words', say: 'At 7:36 pm, after 2 h'}), ''); assert.match(see({type: 'words', say: 'At 7:40 pm'}), /7:40 pm/)
+  })
   test('ask for proof of a number', () => { const f = {scenes: [{type: 'words', say: 'It is 47 times faster'}], media: {}}, r = {front: {a: 'took 12 s'}, pulse: {}, events: {}}; assert.match(words_(f, plan(f, null), r).look.join(), /not in the record.*47/) })
 })
 
@@ -126,10 +158,34 @@ describe('what is bundled', () => {
   test('every automatic sound exists', () => { const s = json(join(SKILL, 'assets/sounds/sounds.json')), used = [...readFileSync(join(SKILL, 'scripts/engine/plan.mjs'), 'utf8').matchAll(/put\((?:[^'()]*\? )?'([\w-]+)'(?: : '([\w-]+)')?/g)].flatMap(m => [m[1], m[2]]).filter(Boolean); assert.ok(used.length > 10); for (const u of used) assert.ok(s[u], u) })
   test('music has a beat grid that goes forward', () => { for (const k of ['drive', 'warm']) { const m = music({music: k}); assert.ok(existsSync(m.file)); m.grid.forEach((g, i, all) => i && assert.ok(g[0] > all[i - 1][0] && g[1] > all[i - 1][1])) } })
   test('fonts come with their licence', () => { for (const f of ['Bricolage-Grotesque', 'JetBrains-Mono']) assert.match(readFileSync(join(SKILL, `assets/fonts/OFL-${f}.txt`), 'utf8'), /SIL Open Font License/i) })
-  test('a clip that was made again is measured again', {skip: !FF && 'needs ffmpeg'}, async () => {
-    const {gather} = await engine('draft.mjs'), f = join(tmp, 'again'), clip = d => make(join(f, 'page.mp4'), '-f', 'lavfi', '-i', `color=c=blue:s=64x36:r=30:d=${d}`, '-pix_fmt', 'yuv420p'), film = {scenes: [{type: 'show', media: 'page.mp4'}]}; mkdirSync(f)
+  test('a clip that was made again is measured again', {skip: !FF && 'needs ffmpeg'}, () => {
+    const f = join(tmp, 'again'), clip = d => make(join(f, 'page.mp4'), '-f', 'lavfi', '-i', `color=c=blue:s=64x36:r=30:d=${d}`, '-pix_fmt', 'yuv420p'), film = {scenes: [{type: 'show', media: 'page.mp4'}]}; mkdirSync(f)
     clip(1); const one = gather(film, f, null, {}); assert.equal(one.table['page.mp4'].sec, 1); assert.deepEqual(gather(film, f, null, one.table).table, one.table)
     clip(2); assert.equal(gather(film, f, null, one.table).table['page.mp4'].sec, 2)
+  })
+  test('a copy lands on nothing that was there before', {skip: !FF && 'needs ffmpeg'}, () => {
+    const f = join(tmp, 'copies'), media = join(f, 'media'), film = {scenes: [{type: 'wipe', before: 'a001', after: 'a002'}]}, r = read(run), vault = join(run, 'live/vault/d1'); mkdirSync(media, {recursive: true})
+    writeFileSync(join(media, 'a001.png'), 'a picture of my own'); writeFileSync(join(tmp, 'elsewhere.png'), 'somebody else'); symlinkSync(join(tmp, 'elsewhere.png'), join(media, 'a002.png'))
+    const {table, wrong} = gather(film, f, r, {}); assert.deepEqual(wrong, []); assert.equal(readFileSync(join(media, 'a001.png'), 'utf8'), 'a picture of my own'); assert.equal(readFileSync(join(tmp, 'elsewhere.png'), 'utf8'), 'somebody else'); for (const [id, name] of [['a001', 'old.png'], ['a002', 'new.png']]) { assert.equal(table[id].file, `media/${id}-2.png`); assert.ok(readFileSync(join(f, table[id].file)).equals(readFileSync(join(vault, name)))) }
+    assert.deepEqual(gather(film, f, r, {}).table, table, 'its own copies are found again, also without the list')
+    // A copy that was edited here stays, also when its source changes.
+    const page = join(tmp, 'page.png'), one = {scenes: [{type: 'show', media: page}]}; copyFileSync(join(vault, 'old.png'), page); const first = gather(one, f, null, {}).table, mine = join(f, first[page].file); writeFileSync(mine, 'edited by hand'); copyFileSync(join(vault, 'new.png'), page); const next = gather(one, f, null, first).table; assert.equal(readFileSync(mine, 'utf8'), 'edited by hand'); assert.notEqual(next[page].file, first[page].file)
+    copyFileSync(join(vault, 'old.png'), page); assert.equal(gather(one, f, null, next).table[page].file, next[page].file, 'a copy that nobody touched is replaced')
+    const away = join(tmp, 'away'); mkdirSync(join(tmp, 'outside')); mkdirSync(away); symlinkSync(join(tmp, 'outside'), join(away, 'media')); assert.throws(() => gather(film, away, r, {}), /leads out/); assert.deepEqual(readdirSync(join(tmp, 'outside')), [])
+  })
+  test('a record names files of its own run and nothing else', {skip: !FF && 'needs ffmpeg'}, () => {
+    const odd = join(tmp, 'odd'); record(odd); copyFileSync(join(odd, 'live/vault/d1/old.png'), join(tmp, 'private.png')); symlinkSync(join(tmp, 'private.png'), join(odd, 'live/vault/d1/link.png'))
+    const list = join(odd, 'live/vault/manifest.json'), d = json(list), one = d.items[0]; d.items.push({...one, id: '../../../out'}, {...one, id: 'a090', file: '../../../private.png'}, {...one, id: 'a091', file: 'd1/link.png'}, {...one, id: '__proto__'}); writeFileSync(list, JSON.stringify(d)); const r = read(odd), f = join(odd, 'film')
+    assert.deepEqual(Object.keys(r.media).sort(), ['a001', 'a002', 'a003', 'a004', 'a005']); mkdirSync(f); for (const id of ['../../../out', 'a090', 'a091']) assert.match(gather({scenes: [{type: 'show', media: id}]}, f, r, {}).wrong.join(), /no picture, clip or sound/, id)
+  })
+  test('a clip sounds as it is seen', {skip: !FF && 'needs ffmpeg'}, () => {
+    const seen = scene => heardIn(plan({scenes: [{type: 'words', say: 'x', beats: 4}, scene, {type: 'words', say: 'x', beats: 4}]}, {grid: [[0, 0], [100, 50]]}).scenes[1])
+    const two = seen({type: 'show', media: ['a', 'b'], hear: true, beats: 8}); assert.deepEqual(two.map(h => [h.one.id, h.from, h.to]), [['a', 0, 2], ['b', 2, 4]], 'each one until the next cut'); const w = seen({type: 'wipe', before: 'a', after: 'b', hear: true, beats: 12, at: {turn: [6]}}); assert.deepEqual([w[0].from, w[0].past], [3, 3], 'the new clip runs since the scene began')
+    // One second of a tone after two seconds of nothing: at half speed it comes after four and lasts two.
+    const f = join(tmp, 'heard'); mkdirSync(f); make(join(f, 'beep.mp4'), '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=30:d=6', '-f', 'lavfi', '-i', "aevalsrc='0.5*sin(2*PI*600*t)*between(t,2,3)':d=6:s=48000", '-pix_fmt', 'yuv420p', '-shortest')
+    const loud = more => { const film = {music: false, quiet: true, scenes: [{type: 'show', media: {id: 'beep.mp4', ...more}, hear: true, seconds: 8}]}; film.media = gather(film, f, null, {}).table; const got = mix({film, plan: plan(film, null), cues: [], song: null, folder: f, out: join(f, 'mix.wav')}); if (!got) return []; const d = ff(['-v', 'error', '-i', got.file, '-ac', '1', '-ar', '1000', '-f', 'f32le', '-'], {raw: true}), on = []; for (let i = 0; i < d.length / 4; i += 250) { let q = 0; for (let k = i; k < Math.min(d.length / 4, i + 250); k++) q = Math.max(q, Math.abs(d.readFloatLE(4 * k))); if (q > .02) on.push(i / 1000) } return on }
+    const slow = loud({rate: .5}); assert.ok(slow[0] >= 3.75 && slow[0] <= 4.25 && slow.at(-1) >= 5.5 && slow.at(-1) <= 6.25, `half speed: ${slow}`); const plain = loud({}); assert.ok(plain[0] >= 1.75 && plain.at(-1) <= 3.25, `full speed: ${plain}`); assert.deepEqual(loud({stop: 1.5}), [], 'after its stop the picture stands and is silent')
+    const film = {music: false, sounds: {ping: {file: 'beep.mp4'}}, scenes: [{type: 'words', say: 'x', seconds: 5, sounds: [{play: 'ping', second: 1}]}], media: {}}, p = plan(film, null); assert.ok(mix({film, plan: p, cues: cues(p, film), song: null, folder: f, out: join(f, 'ping.wav')}).effects === 1, 'an effect of its own lies in the film folder')
   })
   test('finds the beat of a song', {skip: !FF && 'needs ffmpeg'}, () => { const f = join(tmp, 'clicks.wav'); make(f, '-f', 'lavfi', '-i', "aevalsrc='0.8*sin(2*PI*90*t)*exp(-30*mod(t,0.5))+0.3*random(0)*exp(-90*mod(t,0.5))':d=24:s=48000"); const b = beats(f), [p, q] = [b.grid[1], b.grid.at(-1)], pace = (q[1] - p[1]) / (q[0] - p[0]); assert.ok(Math.abs(pace - .5) < .005, `a beat every ${pace} s`) })
 })
@@ -162,6 +218,36 @@ describe('the pictures', {skip: !(FF && CHROME) && 'needs ffmpeg and a Chrome'},
     const f = join(tmp, 'tile'), code = [...readFileSync(join(SKILL, 'references/own-scenes.md'), 'utf8').matchAll(/```js\n([\s\S]*?)```/g)][1][1]; mkdirSync(f)
     writeFileSync(join(f, 'scenes.mjs'), code + `export async function both(g, s, t) { g.fill('#000000'); if (s.on) await tile(g, {type: 'count', items: [{label: 'tests', from: 3, to: 9}], say: 'More tests'}, t, {x: 60, y: 60, w: 960, h: 540}) }`)
     const size = on => { writeFileSync(join(f, 'film.json'), JSON.stringify({from: null, own: 'scenes.mjs', scenes: [{type: 'both', on, beats: 8}]})); film(['still', f, '--at', '3', '--scale', '0.25']); return statSync(join(f, 'out/still-3.00.jpg')).size }; assert.ok(size(true) > 3 * size(false))
+  })
+  test('the first picture is there from the first moment', () => {
+    const f = join(tmp, 'first'); mkdirSync(f); for (const [music, scene] of [['warm', {type: 'show', media: 'a002', say: 'It works'}], [false, {type: 'show', media: 'a002', say: 'It works', at: {cuts: [2]}}]]) { writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', music, look: {frame: 'full'}, scenes: [scene]})); film(['still', f, '--at', '0', '--scale', '0.25']); assert.ok(statSync(join(f, 'out/still-0.00.jpg')).size > 2000) }
+    assert.equal(plan({scenes: [{type: 'show', media: 'x', say: 'y'}]}, {grid: [[0, .6], [100, 60.6]]}).scenes[0].marks.cuts[0], 0)
+  })
+  test('a word that is wider than the picture is broken, and said', () => {
+    const f = join(tmp, 'wide'), edge = say => { mkdirSync(f, {recursive: true}); writeFileSync(join(f, 'film.json'), JSON.stringify({from: null, music: false, scenes: [{type: 'words', dark: true, say, seconds: 4}]})); const r = film(['still', f, '--at', '3', '--scale', '0.5']), d = ff(['-v', 'error', '-i', join(f, 'out/still-3.00.jpg'), '-vf', 'crop=iw/24:ih:iw*23/24:0,format=gray', '-f', 'rawvideo', '-'], {raw: true}); return [Math.max(...d), r.stdout] }
+    const [light, said] = edge('Rechtsschutzversicherungsgesellschaften'.repeat(3) + ' said no'); assert.ok(light < 40, `nothing at the right edge: ${light}`); assert.match(said, /wider than its line/); assert.doesNotMatch(edge('They said no')[1], /wider/)
+  })
+  test('a scene of its own sees the files of the film and nobody else', async () => {
+    // The scene tries every way out and paints red when one of them is open.
+    const f = join(tmp, 'closed'); let hits = 0; const other = createServer((q, a) => { hits++; a.writeHead(200, {'access-control-allow-origin': '*'}); a.end('x') }); await new Promise(done => other.listen(0, '127.0.0.1', done)); const port = other.address().port; mkdirSync(f); writeFileSync(join(f, 'notes.txt'), 'private'); writeFileSync(join(tmp, 'secret.mjs'), 'export default 1'); symlinkSync(join(tmp, 'secret.mjs'), join(f, 'link.mjs')); writeFileSync(join(f, 'rows.mjs'), 'export default [1, 2]')
+    writeFileSync(join(f, 'scenes.mjs'), `import rows from '/film/rows.mjs'
+const got = async url => { try { return (await fetch(url)).ok } catch { return false } }, load = async url => { try { await import(url); return true } catch { return false } }
+const open = (async () => [await got('/film/notes.txt'), await got('/film/film.json'), await got('/film/media.json'), await got('/film/..%2frun/live/pulse.json'), await got('/engine/..%2f..%2f..%2fSKILL.md'), await load('/film/link.mjs'), await got('http://127.0.0.1:${port}/'), await load('http://127.0.0.1:${port}/a.mjs'), await got('http://localhost:${port}/'), await got('https://example.com/')].map((v, i) => v ? i : -1).filter(i => i >= 0))()
+export async function box(g, s) { const all = await open; g.fill(all.length ? '#ff0000' : rows.length === 2 && await got('/film/' + g.media[s.media].file) ? '#00ff00' : '#0000ff') }`)
+    writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', music: false, own: 'scenes.mjs', scenes: [{type: 'box', media: 'a002', seconds: 3}]}))
+    const child = spawn(process.execPath, [CLI, 'still', f, '--at', '1', '--scale', '0.1'], {stdio: ['ignore', 'pipe', 'pipe']}); let said = ''; for (const o of [child.stdout, child.stderr]) o.on('data', d => { said += d }); const code = await new Promise(done => child.on('close', done)); other.closeAllConnections(); other.close(); assert.equal(code, 0, said); const [r, g, b] = mean(join(f, 'out/still-1.00.jpg')); assert.ok(g > 200 && r < 60 && b < 60, `green means closed: ${[r, g, b]}`); assert.equal(hits, 0)
+  })
+  test('a film stays as it was until a whole one takes its place', () => {
+    const f = join(tmp, 'safe'), out = join(f, 'out'), at_ = n => join(out, n), sum = n => ff(['-v', 'error', '-i', at_(n), '-map', '0:v', '-c', 'copy', '-f', 'md5', '-']), d = {from: null, title: 'Safe', music: false, own: 'scenes.mjs', scenes: [{type: 'words', say: 'One', seconds: 2, sounds: [{play: 'click', second: .5}]}, {type: 'words', say: 'Two', seconds: 2}, {type: 'words', say: 'Three', seconds: 2}]}, save = () => writeFileSync(join(f, 'film.json'), JSON.stringify(d)), quick = ['--fps', '10', '--crf', '35']
+    mkdirSync(out, {recursive: true}); writeFileSync(join(f, 'scenes.mjs'), 'export function broken() { nothing() }'); for (const n of ['sound.m4a', 'film.next.mp4']) writeFileSync(at_(n), 'mine'); save(); film(['render', f, ...quick]); const good = sum('film.mp4'), bytes = readFileSync(at_('film.mp4')); for (const n of ['sound.m4a', 'film.next.mp4']) assert.equal(readFileSync(at_(n), 'utf8'), 'mine', n)
+    // A render that fails half way.
+    d.scenes.push({type: 'broken', seconds: 2}); save(); assert.equal(film(['render', f, ...quick], {ok: false}).status, 1); assert.ok(readFileSync(at_('film.mp4')).equals(bytes)); d.scenes.pop()
+    // A new mix for a film of another length, and for one of the same length with other words.
+    const last = d.scenes.pop(); save(); const short = film(['sound', f, '--into'], {ok: false}); assert.equal(short.status, 1); assert.match(short.stderr, /lasts 6\.\d s and film\.json now makes 4\.\d s/); assert.ok(readFileSync(at_('film.mp4')).equals(bytes))
+    d.scenes.push(last); d.scenes[0].sounds[0].second = 1; save(); assert.doesNotMatch(film(['sound', f, '--into']).stdout, /only the sound is new/); assert.equal(sum('film.mp4'), good); d.scenes[1].say = 'Zwei'; save(); assert.match(film(['sound', f, '--into']).stdout, /only the sound is new/); assert.equal(sum('film.mp4'), good)
+    assert.deepEqual(readdirSync(out).filter(n => n.includes('.part-')), [], 'nothing half done is left')
+    // A film that goes elsewhere leaves its neighbours alone.
+    mkdirSync(join(tmp, 'desk')); writeFileSync(join(tmp, 'desk/safe.jpg'), 'mine'); film(['render', f, ...quick, '--out', join(tmp, 'desk/safe.mp4')]); assert.equal(readFileSync(join(tmp, 'desk/safe.jpg'), 'utf8'), 'mine'); assert.ok(existsSync(at_('safe.jpg'))); assert.equal(probe(join(tmp, 'desk/safe.mp4')).kind, 'video')
   })
   test('the whole film: picture, sound, poster and its own checks', () => {
     const f = join(tmp, 'whole'); mkdirSync(f); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', title: 'Quickfind', music: 'drive', scenes: [{type: 'open', media: 'a004', title: 'Quickfind', say: 'Search answers *while you type*'}, {type: 'listen', after: 'a005', say: 'One bell'}, {type: 'count', items: [{label: 'Time to answer', from: 820, to: 140, unit: 'ms'}], say: '*Six times* faster'}, {type: 'end', media: 'a002', title: 'Quickfind', url: 'example.com'}]}))

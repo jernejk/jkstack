@@ -1,6 +1,6 @@
 # film.json
 
-One file describes the film. Times come from the words and the music, so you hardly ever write one. A film folder holds `film.json`, `media/` with copies of the pictures it uses, `media.json` (generated) and `out/`.
+One file describes the film. Times come from the words and the music, so you hardly ever write one. A film folder holds `film.json`, `media/` with copies of the pictures it uses, `media.json` (generated) and `out/`. A file you put into `media/` yourself is never written over.
 
 ## The film
 
@@ -33,11 +33,11 @@ One file describes the film. Times come from the words and the music, so you har
 | `off` | `true` keeps the scene in the file and out of the film |
 | `seconds`, `beats` | Overrule the length. `at` overrules single moments, in beats from the scene's start: `{"turn": [6]}` |
 | `back` | Another picture for the backdrop of a drawn scene |
-| `hear` | `true` plays the sound of the scene's clip and lowers the music; or the id of a recording |
+| `hear` | `true` plays the sound of the scene's clips and lowers the music: each one while it is seen, at the speed of its picture. Or the id of a recording |
 | `sounds` | Instead of the automatic ones: `[{"play": "bell", "second": 1.5, "over": 2}]`. `over` is how many decibels it stands above the music in its own octaves; 4 without it. One sound for each turn is enough: a listener called a stretch with five in eight seconds tiring. `[]` is silence |
 | `from` | Where the draft took it from. Not shown |
 
-A **picture** is an id of the vault, a path, or an object: `{"id": "a109", "from": 4.5, "rate": 0.5, "stop": 9, "focus": [0.3, 0.6], "zoom": 1.8, "frame": "phone"}`. `from` and `stop` are seconds of the clip; after `stop` its last picture stays. `focus` is the point that stays in view, from 0 to 1. With `zoom` the whole picture shows first, then the detail. `frame` is `full`, `card` or `phone`; without it the shape of the picture decides.
+A **picture** is an id of the vault, a path, or an object (an id has letters, digits, `-` and `_`): `{"id": "a109", "from": 4.5, "rate": 0.5, "stop": 9, "focus": [0.3, 0.6], "zoom": 1.8, "frame": "phone"}`. `from` and `stop` are seconds of the clip; after `stop` its last picture stays. `focus` is the point that stays in view, from 0 to 1. With `zoom` the whole picture shows first, then the detail. `frame` is `full`, `card` or `phone`; without it the shape of the picture decides.
 
 `"spot": [0.6, 0.4, 0.08]` draws a ring round one thing and darkens the rest a little: x, y and radius, from 0 to 1 of the picture. It follows the camera, and words that stand beside a phone point at it with an arrow. Use it when the thing you mean fills less than a fifth of the picture. `spotAt` is the second it comes, counted from the picture.
 
@@ -86,4 +86,4 @@ Drawn:
 
 ## What the checks count
 
-A caption has at most 15 words and 4 a second. A film stays under 95 seconds. A digit in the film must be somewhere in the record, and a message must hold the owner's exact words. Open points of the record, helpers still at work and a missing link are pointed out. No type is smaller than 40 pixels at 1080p, or it says so. The finished file: 1080p H.264, starts before it has loaded, −14 LUFS, peak under −1 dBTP, no silence, no black (except where a scene is `dark`), nothing frozen for two seconds (a finished drawing may stand for four).
+A caption has at most 15 words and 4 a second. A film stays under 95 seconds. Every number that is written or drawn must be in the record, as a number of the run and not as a part of a date or an id. A message must hold whole words of one of the owner's messages, in their order; when a "not" stood right before them, it says so. Private words are looked for in every text of the file and in the modules of your own scenes. Open points of the record, helpers still at work and a missing link are pointed out. The checks find a number that nobody measured; whether the sentence around a true number is true, only you can say. No type is smaller than 40 pixels at 1080p, or it says so. The finished file: 1080p H.264, starts before it has loaded, −14 LUFS, peak under −1 dBTP, no silence, no black (except where a scene is `dark`), nothing frozen for two seconds (a finished drawing may stand for four).

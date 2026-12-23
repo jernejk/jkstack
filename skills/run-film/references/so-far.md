@@ -17,7 +17,7 @@ The owner watches this to decide: let it run, give it a limit, wrap it up, or st
 
 ## The time left
 
-An estimate here is a range, and an honest one is often wide. The recorder computes it from how long finished helpers took and how long the open ones have worked. Tested on 91 finished runs, the end fell inside its range about three times out of four. So:
+An estimate here is a range, and an honest one is often wide. The recorder computes it from how long finished helpers took and how long the open ones have worked. It was fitted to 91 finished runs of one person, and in those same runs the end fell inside the range about three times out of four. Expect less from it for other people's work. When a range has run out and the run still works, the draft says that it takes longer, with a new range if there is one. So:
 
 - Say the phase first: *just started*, *still building*, *finishing up*, *waiting for you*. That alone answers half the question.
 - Then the range, in clock times, and one reason: "Three builders are *7 h* in."

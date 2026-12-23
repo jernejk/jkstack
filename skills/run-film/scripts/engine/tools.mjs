@@ -1,14 +1,25 @@
 // Finds what the film needs on this machine: ffmpeg, ffprobe and any Chrome. Nothing is installed or downloaded.
 import {spawn, spawnSync} from 'node:child_process'
-import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs'
+import {randomBytes} from 'node:crypto'
+import {existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync} from 'node:fs'
 import {homedir, platform, tmpdir} from 'node:os'
-import {delimiter, dirname, join, resolve} from 'node:path'
+import {basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 export const ENGINE = dirname(fileURLToPath(import.meta.url)), SKILL = resolve(ENGINE, '../..'), ASSETS = join(SKILL, 'assets')
 export const FFMPEG = process.env.FFMPEG || 'ffmpeg', FFPROBE = process.env.FFPROBE || 'ffprobe', AAC = ['-c:a', 'aac', '-b:a', '224k', '-ar', '48000']
 export const load = (file, fallback) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch (e) { if (fallback !== undefined && e.code === 'ENOENT') return fallback; throw new Error(`${file}: ${e.message}`) } }
 export class Stop extends Error {}
+// Makes a file next to its place, under a name nobody else has, and moves it there when it is whole. Until then, and when something goes
+// wrong, the file that stood there before stays as it was.
+export function whole(out, make) {
+  const next = join(dirname(out), `${basename(out, extname(out))}.part-${randomBytes(4).toString('hex')}${extname(out)}`), put = got => { renameSync(next, out); return got }, drop = e => { rmSync(next, {force: true}); throw e }
+  try { const got = make(next); return got instanceof Promise ? got.then(put).catch(drop) : put(got) } catch (e) { drop(e) }
+}
+// The real path of a file that lies in a folder, links followed. Null when it is not there, or when it leads out of the folder.
+export function within(folder, file) {
+  try { const real = realpathSync(resolve(folder, file)), way = relative(realpathSync(folder), real); return way && way !== '..' && !way.startsWith('..' + sep) && !isAbsolute(way) ? real : null } catch { return null }
+}
 
 export function args(argv) {
   const o = {_: []}
@@ -41,10 +52,10 @@ export function chrome() {
   if (!found) throw new Stop('No Chrome found. Install Chrome, Chromium or Edge, or set FILM_CHROME to its program.')
   return found
 }
-// A browser without a window, with a profile of its own that is deleted afterwards.
+// A browser without a window, with a profile of its own that is deleted afterwards. It can reach this machine and no other.
 export function browse(url, onEnd) {
   const profile = mkdtempSync(join(tmpdir(), 'run-film-')), bin = chrome()
-  const child = spawn(bin, ['--headless', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--metrics-recording-only', '--mute-audio', '--hide-scrollbars', '--window-size=640,360', '--disable-features=Translate,MediaRouter,OptimizationHints',
+  const child = spawn(bin, ['--headless', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--metrics-recording-only', '--mute-audio', '--hide-scrollbars', '--window-size=640,360', '--disable-features=Translate,MediaRouter,OptimizationHints', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     ...(platform() === 'linux' ? ['--disable-dev-shm-usage', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])] : []), '--remote-debugging-port=0', url], {stdio: ['ignore', 'ignore', 'pipe']})
   let err = ''; child.stderr.on('data', d => { err = (err + d).slice(-4000) })
   let gone = false; const clean = () => { try { rmSync(profile, {recursive: true, force: true, maxRetries: 8, retryDelay: 150}) } catch { /* the system clears its own temporary folder */ } }

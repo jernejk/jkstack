@@ -66,7 +66,7 @@ const label = (g, text, p, b, side, tone) => { if (!text) return
 export async function show(g, s, t) {
   const all = list(s.media).map(ref), cuts = s.marks.cuts; let i = 0; cuts.forEach((c, j) => { if (t >= c - 1e-6) i = j })
   const r = all[i], since = t - cuts[i], d = (cuts[i + 1] ?? s.d) - cuts[i], p = place(g, r, s)
-  if (since < 0) { await g.backdrop(ref(s.back) ?? r, t, {dim: .6}); return p.side ? speech(g, s, t, p) : alone(g, s, t) }
+  if (since < 0) { await g.backdrop(ref(s.back) ?? r, t, {dim: .6}); return p.side || !s.asked ? speech(g, s, t, p) : alone(g, s, t) }
   const img = await g.shot(r, since); await under(g, s, p, t)
   const enter = p.shape === 'full' ? 1 : i || s.n === 1 ? 1 : back(part(since, 0, .4))
   g.pop(p.b.x + p.b.w / 2, p.b.y + p.b.h / 2, p.shape === 'full' ? 1 + (s.asked && !i ? .08 : .03) * (1 - out(part(since, 0, s.asked && !i ? .5 : .3))) : lerp(s.asked && !i ? .8 : .92, 1, enter), () => picture(g, r, img, p, since, d))
@@ -183,9 +183,9 @@ function cells(g, s, t, a, o) {
 // Sound, made visible while it plays: the old one, then the new one.
 export async function listen(g, s, t) {
   const {T} = g, a = await board(g, s, t), all = [s.before, s.after ?? list(s.media)[0]].filter(Boolean).map(ref), n = all.length, gap = 40, h = Math.min(300, (a.h - gap * (n - 1)) / n), y0 = a.y + (a.h - n * h - (n - 1) * gap) / 2, labels = s.labels ?? (n > 1 ? ['Before', 'After'] : [''])
-  all.forEach((r, i) => { const m = g.media[r.id], from = s.marks.parts[i], to = s.marks.parts[i + 1] ?? s.d, on = t >= from && t < to, y = y0 + i * (h + gap), wave = m.wave ?? [], bars = 90, sec = m.sec || 1, long = to - from, c = i === n - 1 ? T.accent : T.second
+  all.forEach((r, i) => { const m = g.media[r.id], from = s.marks.parts[i], to = s.marks.parts[i + 1] ?? s.d, on = t >= from && t < to, y = y0 + i * (h + gap), wave = m.wave ?? [], bars = 90, sec = m.sec || 1, long = to - from, seen = j => (r.from ?? 0) + long * (r.rate ?? 1) * j / bars, c = i === n - 1 ? T.accent : T.second
     g.box(X, y, 1680, h, 30, T.card, on ? c : T.line, on ? 6 : 3)
-    for (let j = 0; j < bars; j++) { const v = wave[Math.floor(((r.from ?? 0) + long * j / bars) / sec * wave.length)] ?? 0, x = X + 50 + j * 1580 / bars, past = t - from > long * j / bars, bh = Math.max(8, v * (h - 90)); g.box(x, y + h / 2 + 18 - bh / 2, 1580 / bars * .58, bh, 5, on && past ? c : alpha(T.fg, t >= to ? .35 : .22)) }
+    for (let j = 0; j < bars; j++) { const v = seen(j) > (r.stop ?? sec) ? 0 : wave[Math.floor(seen(j) / sec * wave.length)] ?? 0, x = X + 50 + j * 1580 / bars, past = t - from > long * j / bars, bh = Math.max(8, v * (h - 90)); g.box(x, y + h / 2 + 18 - bh / 2, 1580 / bars * .58, bh, 5, on && past ? c : alpha(T.fg, t >= to ? .35 : .22)) }
     if (labels[i]) g.pill(labels[i], X + 34, y - 26, {size: 46, fill: on ? c : T.line, colour: on ? T.onAccent : T.fg}) })
 }
 export async function trend(g, s, t) {

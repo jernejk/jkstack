@@ -12,7 +12,7 @@ One minute, with sound, that somebody who was not there understands on a phone. 
 | `recap`, the run is finished | What came out, what did my feedback change, how did it get there? | the result and where to find it |
 | `so-far`, the run still works | What do I have now, is the direction right, when may it end? | the time left and the owner's choices |
 
-A script does the timing, layout, motion, music, effects, loudness and checks. You do what it cannot: choose the turns that matter, say each in a dozen words, and pick pictures that prove them. Needs Node 20, ffmpeg with ffprobe, and any Chrome, Chromium or Edge. Nothing to install and nothing leaves the machine.
+A script does the timing, layout, motion, music, effects, loudness and checks. You do what it cannot: choose the turns that matter, say each in a dozen words, and pick pictures that prove them. Needs Node 20, ffmpeg with ffprobe, and any Chrome, Chromium or Edge. Nothing to install. Every `FILM` command works offline and asks no model.
 
 Resolve `SKILL_DIR` to this folder and write `FILM` for `node "$SKILL_DIR/scripts/film.mjs"`.
 
@@ -20,7 +20,7 @@ Resolve `SKILL_DIR` to this folder and write `FILM` for `node "$SKILL_DIR/script
 
 The film is made from a run folder of the [live-timeline](../live-timeline/SKILL.md) skill: its story, its numbers and its backed-up pictures.
 
-- There is one: use it. First bring it up to date: `python3 live/record.py`, and if the Overview is old or empty `python3 live/tell.py --deep`.
+- There is one: use it. First bring it up to date: `python3 live/record.py`. If the Overview is old or empty, `python3 live/tell.py --deep` writes it. That is the one step that is not offline: it sends words and pictures of the run to the model provider the run itself uses.
 - There is none, but the session still exists: live-timeline makes one afterwards, also for a run that ended last week. Do that first.
 - There is no session: write `film.json` by hand. [The format](references/film-json.md) needs no run folder; a picture is then a path.
 
@@ -31,7 +31,7 @@ FILM new <run folder>            # --kind recap|so-far when it should not decide
 FILM board <run folder>/film     # one picture with every key moment
 ```
 
-`new` writes `film/film.json`, one scene per line, and prints the scenes with their words and times. Weak scenes are in the file but `"off": true`. Then look at `out/board.jpg`: the whole film on one picture. Check for every scene that the picture shows what the caption says. The draft chose pictures by their names, and names can be wrong or old.
+`new` writes `film/film.json`, one scene per line, and prints the scenes with their words and times. It never writes over a film that is there; `--force` starts again and keeps the old `film.json` beside the new one. Weak scenes are in the file but `"off": true`. Then look at `out/board.jpg`: the whole film on one picture. Check for every scene that the picture shows what the caption says. The draft chose pictures by their names, and names can be wrong or old.
 
 ## 3. Make it a story
 
@@ -51,13 +51,13 @@ FILM look <film folder>          # small and quick, with sound, to judge the pac
 FILM render <film folder>        # 1080p with poster, then it checks the finished file
 ```
 
-A render takes about as long as the film lasts. Wait for it in one call with a limit of five minutes.
+A render takes about as long as the film lasts. Wait for it in one call with a limit of five minutes. The film you had stays in place until the new one is whole.
 
-Only the sound is wrong? `FILM sound <film folder> --into` mixes again and puts it into the finished film in seconds.
+Only the sound is wrong? `FILM sound <film folder> --into` mixes again and puts it into the finished film in seconds. It changes nothing when the scenes have another length by now; then render.
 
 Every line that says `LOOK` is a question to answer: too fast to read, a number that is not in the record, a quote the owner never wrote, an open point the film leaves out, unmerged work without a label, a private word, silence, a black stretch. Fix it or be able to say why it is right.
 
-- **Private words:** put names, clients and places that must not appear into a file, one per line, and add `--words FILE`. The script only finds text. Look at the pictures yourself, corners too: a screenshot can hold a name.
+- **Private words:** put names, clients and places that must not appear into a file, one per line, and add `--words FILE`. The run's own deny list counts by itself. A list that is named and cannot be read stops everything. The script only finds text. Look at the pictures yourself, corners too: a screenshot can hold a name.
 - **For the owner only, or public?** Ask before you publish. The bundled music and effects are free to use ([credits](assets/CREDITS.md)); the run's own pictures may not be.
 
 ## 5. Hand it over

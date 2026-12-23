@@ -1,44 +1,120 @@
 // What a viewer, a phone or a platform would stumble over. Before the render: the words, the facts and what must stay private.
 // After it: the file itself. Every line starts with "ok" or "LOOK"; a LOOK is a question to answer, not always a fault.
-import {closeSync, openSync, readFileSync, readSync, statSync, existsSync} from 'node:fs'
-import {join} from 'node:path'
-import {ff, probe} from './tools.mjs'
+import {closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync} from 'node:fs'
+import {homedir} from 'node:os'
+import {join, resolve} from 'node:path'
+import {ff, Stop} from './tools.mjs'
 import {DRAWN, mediaOf, words} from './plan.mjs'
 
 const list = v => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]
-// Everything a viewer can read, with the second it appears and how long it stands.
-function texts(plan) {
+// Stars and line breaks are for the eye: "Blue *Fox*" is the same two words.
+const bare = t => String(t).replace(/\*/g, '').replace(/\|/g, ' ').replace(/\s+/g, ' ')
+
+// The captions, with the second they appear and how long they stand.
+function captions(plan) {
   const out = []
   for (const s of plan.scenes) {
-    const m = s.marks, put = (text, from, to, what) => text && out.push({s, text: String(text), sec: Math.max(.1, to - from), what})
-    if (s.asked) put(s.asked.text, .1, s.say.length && !DRAWN.has(s.type) ? m.say[0] : s.d, 'message')
-    s.say.forEach((t, i) => put(t, m.say[i], DRAWN.has(s.type) ? s.d : m.say[i + 1] ?? s.d, 'say')); put(s.title, 0, s.d, 'title'); put(s.fix, m.fix?.[0], s.d, 'fix'); put(s.why, m.pick?.[0], s.d, 'why'); put(s.url, .5, s.d, 'url'); put(s.file, 0, s.d, 'file'); put(s.tag, 0, s.d, 'tag')
-    s.suspects?.forEach((q, i) => put(q.text, m.steps[i], s.d, 'suspect')); s.options?.forEach((o, i) => { put(o.label ?? [o.title, o.line].filter(Boolean).join(': '), m.steps[i], s.d, 'option') })
-    s.items?.forEach((q, i) => put(q.text ?? q.label ?? q, m.steps?.[i] ?? 0, s.d, 'item')); s.nodes?.forEach((q, i) => put(q.label, m.steps[i], s.d, 'part')); s.lanes?.forEach(q => put(q.name, m.lanes?.[0] ?? 0, s.d, 'lane')); s.next?.forEach(q => put(q, m.next[0], s.d, 'next')); s.points?.forEach(q => put(q.label, 1, s.d, 'point')); s.labels?.forEach(q => put(q, 0, s.d, 'label')); s.frames?.forEach(q => put(q.label, 0, s.d, 'label'))
-    for (const k of ['before', 'after']) if (s.type === 'code') put(s[k], 0, s.d, 'code')
+    const m = s.marks, put = (text, from, to, message) => text && out.push({s, text: String(text), sec: Math.max(.1, to - from), message})
+    if (s.asked) put(s.asked.text, .1, s.say.length && !DRAWN.has(s.type) ? m.say[0] : s.d, true)
+    s.say.forEach((t, i) => put(t, m.say[i], DRAWN.has(s.type) ? s.d : m.say[i + 1] ?? s.d)); put(s.fix, m.fix?.[0], s.d); put(s.why, m.pick?.[0], s.d)
   }
   return out
 }
-const SECRET = [[/[\w.+-]+@[\w-]+\.[\w.]+/, 'an e-mail address'], [/(?:\/Users\/|\/home\/|C:\\Users\\)\w+/, 'a path on somebody\'s machine'], [/\b(?:sk|pk|ghp|gho|xox[abp]|AKIA|AIza)[-_]?[A-Za-z0-9]{12,}/, 'something that looks like a key'], [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i, 'an internal id'], [/\b[\w-]+\.ts\.net\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b|\blocalhost\b|\b127\.0\.0\.1\b/, 'an address inside a private network'], [/(?:\+\d{2}|\b0)[\d ]{8,13}\b/, 'a phone number']]
-const digits = t => [...String(t).matchAll(/(?<![\w])\d[\d,]*(?:\.\d+)?/g)].map(m => m[0].replace(/,(?=\d{3})/g, '').replace(/\.0+$/, '')).filter(v => v !== '')
+// Every string of a scene that can end up on the screen, as [where, text], also in a type of scene this file has never heard of. Left out is
+// what nobody sees: the type, the block it was drafted from, the names of files and of sounds.
+const REFS = new Set(['media', 'before', 'after', 'left', 'right', 'back', 'hear']), UNSEEN = new Set(['type', 'from', 'marks', 'look', 'sounds', 'at'])
+function strings(film, s) {
+  const file = v => film.media?.[typeof v === 'string' ? v : v?.id] !== undefined
+  const walk = (v, way, key) => REFS.has(key) && !Array.isArray(v) && file(v) ? [] : typeof v === 'string' ? [[way, v]] : Array.isArray(v) ? v.flatMap(x => walk(x, way, key)) : v && typeof v === 'object' ? Object.entries(v).flatMap(([k, x]) => walk(x, way ? way + '.' + k : k, k)) : []
+  return Object.entries(s).flatMap(([k, v]) => UNSEEN.has(k) ? [] : walk(v, k, k))
+}
 
-export function words_(film, plan, r, {deny = []} = {}) {
-  const look = [], ok = [], all = texts(plan), rec = r ? JSON.stringify([r.front, r.pulse, r.events.events?.map(e => [e.title, e.summary, e.why, e.detail]), r.events.chapters]) : ''
+// --- facts ------------------------------------------------------------------------------------------------------------------------
+// The numbers that the record states. Time stamps and ids hold digits too, but they state nothing; a stamp only vouches for its own minute.
+const STAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, IDS = /https?:\S+|\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b\d{4}-\d{2}-\d{2}\b/gi
+const CLOCK = /(?<![\d:])(\d{1,2}):([0-5]\d)(?::\d{2})?(?:\s?([ap])\.?m\b\.?)?(?![\d:])/gi
+const digits = t => [...bare(t).replace(CLOCK, ' ').matchAll(/(?<!\w)\d[\d,]*(?:\.\d+)?/g)].flatMap(m => m[0].replace(/,(?=\d{3}(?!\d))/g, '').split(',')).filter(Boolean).map(Number)
+const clocks = t => [...bare(t).matchAll(CLOCK)].map(([text, h, m, half]) => ({text, at: (half ? [h % 12 + (/p/i.test(half) ? 12 : 0)] : +h <= 12 ? [h % 12, h % 12 + 12] : [+h]).map(q => q * 60 + +m)}))
+function stated(r, zone) {
+  const known = new Set(), minutes = new Set()
+  // A record that says 20.83 lets a caption say 20.8 or 21.
+  const count = v => { for (const p of [1, 10, 100]) known.add(Math.round(v * p) / p); known.add(v) }, lasted = (from, to) => { const m = (Date.parse(to) - Date.parse(from)) / 60000; for (const v of [m, m / 60]) if (v > 0) { known.add(Math.floor(v)); count(v) } }
+  const walk = v => {
+    if (typeof v === 'number') return count(v)
+    if (v && typeof v === 'object') return Object.values(v).forEach(walk)
+    if (typeof v !== 'string') return
+    for (const [d] of v.matchAll(STAMP)) { const t = new Date(/Z$|T.*[+-]\d{2}:?\d{2}$/.test(d) ? Date.parse(d) + zone * 60000 : Date.parse(d + 'Z')); minutes.add(t.getUTCHours() * 60 + t.getUTCMinutes()) }
+    const text = v.replace(STAMP, ' ').replace(IDS, ' '); digits(text).forEach(count); clocks(text).forEach(c => c.at.forEach(q => minutes.add(q)))
+  }
+  walk([r.front, r.pulse, r.events.events?.map(e => [e.title, e.summary, e.why, e.detail]), r.events.chapters])
+  const {run, lanes, asOf} = r.pulse; if (run?.start) lasted(run.start, run.end ?? asOf ?? run.last); for (const l of lanes ?? []) lasted(l.start, l.end ?? asOf)
+  return {known, minutes}
+}
+// Numbers that are drawn and not written: bars, boxes and the points of a line.
+const drawn = s => (s.type === 'count' ? s.items.flatMap(i => [i.from, i.to, i.of].map(v => [v, i.label])) : s.type === 'trend' ? [...s.points.map(p => [p.y, p.label ?? p.x]), [s.target?.y, s.target?.label]] : []).filter(([v]) => typeof v === 'number')
+// Nobody takes the number in these for a finding: "Version 3", a file, an address, the time over a message.
+const FREE = /^(labels|frames\.label|file|url|when|until|nowText|asked(\..*)?)$/
+function unproven(film, r, scenes) {
+  const {known, minutes} = stated(r, film.zone ?? 0), odd = new Set()
+  for (const [s, all] of scenes) {
+    for (const [v, name] of drawn(s)) if (Math.abs(v) > 2 && !known.has(v)) odd.add(`scene ${s.n}: ${v}${name ? ` for "${name}"` : ''}`)
+    for (const [way, text] of all) if (!FREE.test(way) && s.type !== 'code' && !text.replace(STAMP, '').match(/^$/)) {
+      for (const d of digits(text)) if (d > 2 && !known.has(d)) odd.add(`scene ${s.n}: ${d} in "${text}"`)
+      for (const c of clocks(text)) if (!c.at.some(q => minutes.has(q))) odd.add(`scene ${s.n}: ${c.text} in "${text}"`)
+    }
+  }
+  return [...odd]
+}
+// Is this what the owner wrote? Whole words, in their order, all out of one message. And cutting right behind a "not" turns the meaning round.
+const plain = t => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+const NOT = /\b(?:not|never|no|nothing|without|hardly|cannot|(?:do|does|did|is|are|was|wo|ca|could|should|would|have|has)n t)(?= (?:\p{L}+ )?$)/u
+function misquoted(s, said) {
+  const who = s.asked.who ?? 'the owner', pieces = String(s.asked.text).split(/\s*\[?(?:…|\.\.\.)\]?\s*/).filter(p => plain(p)), messages = said.map(t => ` ${plain(t)} `)
+  const places = (m, all) => { let at = 0; const got = []; for (const p of all) { const i = m.indexOf(` ${plain(p)} `, at); if (i < 0) return null; got.push(i); at = i + plain(p).length + 1 } return got }
+  const found = messages.map(m => places(m, pieces)), i = found.findIndex(Boolean)
+  if (i < 0) { const alien = pieces.filter(p => !messages.some(m => places(m, [p]))); return alien.length ? `scene ${s.n}: these are not ${who}'s exact words: "${alien.map(p => p.trim()).join('", "')}"` : `scene ${s.n}: ${who} said these words, but not in one message and in this order: "${s.asked.text}"` }
+  const lost = found[i].map(at => messages[i].slice(0, at + 1).match(NOT)?.[0]).find(Boolean); return lost && `scene ${s.n}: right before these words ${who} wrote "${lost}", so the quote may say the opposite: "${s.asked.text}"`
+}
+
+// --- privacy ----------------------------------------------------------------------------------------------------------------------
+const SECRET = [[/[\w.+-]+@[\w-]+\.[\w.]+/, 'an e-mail address'], [/(?:\/Users\/|\/home\/|C:\\Users\\)\w+/, 'a path on somebody\'s machine'], [/\b(?:sk|pk|ghp|gho|xox[abp]|AKIA|AIza)[-_]?[A-Za-z0-9]{12,}/, 'something that looks like a key'], [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i, 'an internal id'], [/\b[\w-]+\.ts\.net\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b|\blocalhost\b|\b127\.0\.0\.1\b/, 'an address inside a private network'], [/(?:\+\d{2}|\b0)[\d ]{8,13}\b/, 'a phone number']]
+// A private word counts from the start of a word on, so "Fox" is found in "FoxCorp" and "fox's"; one of up to three letters has to stand alone.
+const finder = word => { const w = bare(word).trim(), safe = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); return new RegExp(`(?<![\\p{L}\\p{N}])${safe}${w.length < 4 ? '(?![\\p{L}\\p{N}])' : ''}`, 'iu') }
+function private_(film, scenes, deny, folder) {
+  const look = [], lines = [['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, text]))].map(([where, text]) => [where, bare(text)])
+  for (const [re, what] of SECRET) { const at = lines.find(([, text]) => re.test(text)); if (at) look.push(`${at[0]} shows ${what}: "${at[1].match(re)[0]}"`) }
+  // A scene of the film's own may hold its words in a module.
+  if (film.own && folder) for (const f of readdirSync(folder).filter(f => /\.m?js$/.test(f))) lines.push([f, bare(readFileSync(join(folder, f), 'utf8'))])
+  const hits = deny.map(finder).map(re => lines.filter(([, text]) => re.test(text)).map(([where]) => where)).filter(at => at.length)
+  if (hits.length) look.push(`${hits.length} word${hits.length > 1 ? 's' : ''} of your private list ${hits.length > 1 ? 'are' : 'is'} in ${[...new Set(hits.flat())].join(', ')}`)
+  return look
+}
+// The private words: --words FILE and the "deny" list of the run. A list that is named and cannot be read stops the work: without it nobody
+// knows what must stay out.
+export function denied(r, file) {
+  if (file === true) throw new Stop('--words needs a file with one word or phrase per line')
+  const d = r?.config?.deny ?? {}, home = f => resolve(r?.run ?? '.', String(f).replace(/^~(?=$|[\\/])/, homedir())), gone = (who, f) => new Stop(`${who} names ${f}, which is not there. Nothing was made: without the list nobody knows what must stay out.`), RUN = '"deny" in live/keeper/config.json'
+  const read = (f, who) => { if (!existsSync(f) || !statSync(f).isFile()) throw gone(who, f); return readFileSync(f, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) }
+  const names = list(d.wordsFromDirs).map(home).flatMap(f => { if (!existsSync(f)) throw gone(RUN, f); return readdirSync(f, {withFileTypes: true}).filter(e => e.isDirectory()).flatMap(e => e.name.match(/[A-Za-z]{4,}/g) ?? []) }).filter(w => !/^(group|holdings|trust|family|funds?|test|data)$/i.test(w))
+  return [...new Set([...(file ? read(resolve(file), '--words') : []), ...(d.wordsFile ? read(home(d.wordsFile), RUN) : []), ...names, ...list(d.phrases)])].filter(w => bare(w).trim())
+}
+
+export function words_(film, plan, r, {deny = [], folder} = {}) {
+  const look = [], ok = [], scenes = plan.scenes.map(s => [s, strings(film, s)])
   // Reading: three words a second is easy, more than four nobody manages.
-  for (const {s, text, sec, what} of all) if (['say', 'message', 'why', 'fix'].includes(what)) { const n = words(text); if (n / Math.max(.5, sec - .3) > 4) look.push(`scene ${s.n}: ${n} words in ${sec.toFixed(1)} s, too fast to read: "${text}"`); if (n > 15) look.push(`scene ${s.n}: ${n} words are too many for one caption: "${text}"`); if (/…\s*$/.test(text) && what !== 'message') look.push(`scene ${s.n}: ends in the middle of a sentence: "${text}"`) }
+  for (const {s, text, sec, message} of captions(plan)) { const n = words(text); if (n / Math.max(.5, sec - .3) > 4) look.push(`scene ${s.n}: ${n} words in ${sec.toFixed(1)} s, too fast to read: "${text}"`); if (n > 15) look.push(`scene ${s.n}: ${n} words are too many for one caption: "${text}"`); if (/…\s*$/.test(text) && !message) look.push(`scene ${s.n}: ends in the middle of a sentence: "${text}"`) }
   if (plan.seconds > 95) look.push(`${plan.seconds.toFixed(0)} s is long. A minute is watched to the end; take the weakest scene out ("off": true).`); else ok.push(`${plan.scenes.length} scenes, ${plan.seconds.toFixed(1)} s`)
   const kinds = plan.scenes.map(s => s.type); kinds.forEach((k, i) => { if (i > 1 && k === kinds[i - 1] && k === kinds[i - 2] && DRAWN.has(k)) look.push(`scenes ${i - 1} to ${i + 1} are all "${k}": the eye gets tired`) })
   const shown = plan.scenes.flatMap(s => mediaOf(s).map(m => m.id)), often = [...new Set(shown)].filter(id => shown.filter(x => x === id).length > 3); if (often.length) look.push(`seen more than three times: ${often.join(', ')}. The vault may have other pictures.`)
-  // Facts: a number on the screen has to come from the record.
-  if (r) { const known = new Set(digits(rec)), odd = []; for (const {s, text, what} of all) if (!['code', 'file', 'url', 'label'].includes(what)) for (const d of digits(text)) if (!known.has(d) && Number(d) > 2) odd.push(`scene ${s.n}: ${d} in "${text}"`); odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('every number is in the record') }
+  if (r) { const odd = unproven(film, r, scenes); odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('every number is in the record') }
   const soft = new Set()
   for (const s of plan.scenes) for (const m of mediaOf(s)) { const q = film.media[m.id]; if (q?.kind === 'image' && q.w < 1100 && (q.w / q.h) > 1.45 && q.w >= 900 && (m.frame ?? s.frame ?? film.look?.frame ?? 'full') === 'full') soft.add(m.id); const on = s.d - (s.marks.cuts?.[0] ?? 0); if (q?.kind === 'video' && !Array.isArray(s.media) && !s.options && (m.from ?? 0) + on * (m.rate ?? 1) > q.sec + .2 && !m.stop) look.push(`scene ${s.n}: ${m.id} ends ${((m.from ?? 0) + on * (m.rate ?? 1) - q.sec).toFixed(1)} s before the scene does; start it earlier or slow it down ("rate")`)
     // A clip that was told to stop stands still for the rest of its scene.
     const rest = q?.kind === 'video' && m.stop && !Array.isArray(s.media) && !s.options ? on - (m.stop - (m.from ?? 0)) / (m.rate ?? 1) : 0; if (rest > 1.5) look.push(`scene ${s.n}: ${m.id} stands still for the last ${rest.toFixed(1)} s, because its piece is ${(m.stop - (m.from ?? 0)).toFixed(1)} s long. Take a longer piece, or "rate": ${Math.max(.4, (m.stop - (m.from ?? 0)) / on).toFixed(2)}`) }
   // What the record knows and the film leaves out or turns round.
   if (r) {
-    const plain = t => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), said = (r.pulse.you ?? []).map(y => plain(y.text)).join('\n'), busy = new Map((r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead).map(l => [l.id, l.short ?? l.name]))
-    if (said) for (const s of plan.scenes) if (s.asked) for (const piece of s.asked.text.split(/\s*\[?(?:…|\.\.\.)\]?\s*/)) if (plain(piece) && !said.includes(plain(piece))) look.push(`scene ${s.n}: these are not ${s.asked.who ?? 'the owner'}'s exact words: "${piece.trim()}"`)
+    const said = (r.pulse.you ?? []).map(y => y.text), busy = new Map((r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead).map(l => [l.id, l.short ?? l.name]))
+    if (said.length) look.push(...plan.scenes.filter(s => s.asked).map(s => misquoted(s, said)).filter(Boolean))
     // A picture from a helper that is still at work shows something the viewer may not have yet.
     if (film.asOf) for (const s of plan.scenes) if (!s.tag && !s.labels && s.type !== 'choices') { const open = [...new Set(mediaOf(s).filter(m => busy.has(r.media[m.id]?.lane)).map(m => `${m.id} is from "${busy.get(r.media[m.id].lane)}"`))]; if (open.length) look.push(`scene ${s.n}: ${open.join(', ')}, still at work. Say where the viewer finds it: "tag": "Being built", "In the beta" or "Public"`) }
     const left = (r.front.blocks ?? []).filter(b => b.type === 'open').flatMap(b => b.items ?? []).filter(i => i.kind !== 'next'), told = plan.scenes.some(s => s.type === 'list' && s.items.some(i => ['fail', 'risk', 'ask', 'unknown'].includes(i.kind)) || left.some(i => list(s.say).concat(s.fix ?? [], s.suspects?.map(q => q.text) ?? []).some(t => plain(i.text).includes(plain(t)) && plain(t).length > 12)))
@@ -48,14 +124,8 @@ export function words_(film, plan, r, {deny = []} = {}) {
   for (const s of plan.scenes) if (s.type === 'hunt' && s.suspects.length < 2) look.push(`scene ${s.n}: a hunt with one suspect is only a sentence. Draw how one thing led to the next with "flow", or say it in "words"`)
   if (soft.size) look.push(`less than 1100 pixels wide and yet fills the frame, so it looks soft: ${[...soft].join(', ')}. Use larger ones if the vault has them, or put "frame": "card" on the scene`)
   if (film.asOf) { const age = (Date.now() - Date.parse(film.asOf)) / 60000; age > 60 ? look.push(`the facts are ${(age / 60).toFixed(1)} hours old: "film.mjs refresh" brings the times up to date`) : ok.push(`the facts are ${age.toFixed(0)} minutes old`); if (!kinds.includes('road')) look.push('a film about a running job should say how long it may take: add a "road"') }
-  // Privacy: what a file name, a title or a caption must not carry. Your own list goes in keeper/config.json, "deny", or --words FILE.
-  const said = all.map(t => t.text).concat(film.title ?? '').join('\n'); for (const [re, what] of SECRET) { const m = said.match(re); if (m) look.push(`the film shows ${what}: "${m[0]}"`) }
-  const hits = deny.filter(w => w && said.toLowerCase().includes(w.toLowerCase())).length; if (hits) look.push(`${hits} word${hits > 1 ? 's' : ''} of your private list ${hits > 1 ? 'are' : 'is'} in the film`); else ok.push('no e-mail address, private path or key' + (deny.length ? ', none of your private words' : ''))
+  const leaks = private_(film, scenes, deny, folder); leaks.length ? look.push(...leaks) : ok.push('no e-mail address, private path or key' + (deny.length ? `, none of your ${deny.length} private words` : ''))
   return {ok, look}
-}
-export function denied(r, file) {
-  const d = r?.config?.deny ?? {}, more = [file, d.wordsFile && join(r.run, d.wordsFile)].filter(f => f && existsSync(f)).flatMap(f => readFileSync(f, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')))
-  return [...list(d.phrases), ...more]
 }
 export function file_(file, plan, {silent} = {}) {
   const look = [], ok = [], say = (good, t) => (good ? ok : look).push(t), p = JSON.parse(ff(['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], {bin: process.env.FFPROBE || 'ffprobe'})), v = p.streams.find(s => s.codec_type === 'video'), a = p.streams.find(s => s.codec_type === 'audio'), long = Number(p.format.duration)

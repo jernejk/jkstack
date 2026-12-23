@@ -1,9 +1,10 @@
 // Mixes the film's sound: one piece of music, uncut, with the effects the scenes ask for and the sound of the clips that should be heard.
 // Nobody has to hear it to set a level: every effect is weighed against the music that plays under it, band by band, and the whole is
 // measured and brought to -14 LUFS, the level that video platforms play at.
-import {existsSync, rmSync} from 'node:fs'
+import {existsSync, mkdtempSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {AAC, ASSETS, ff, load, Stop} from './tools.mjs'
+import {AAC, ASSETS, ff, load, Stop, whole} from './tools.mjs'
 import {ref} from './plan.mjs'
 
 const SR = 48000, N = 8192, dB = x => 10 * Math.log10(x + 1e-20), amp = d => 10 ** (d / 20)
@@ -33,20 +34,31 @@ export function music(film, folder) {
   return {...m, file, name: m.file}
 }
 
+// The sounds that a scene lets you hear: which file, from which second of the scene on, until when, and how much of the clip the picture has
+// played by then. A clip sounds as it is seen: at its own speed, and only while it moves.
+const listed = v => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]
+export function heardIn(s) {
+  const m = s.marks, at = {show: 'cuts', wipe: 'turn', pair: 'turn'}[s.type], first = m[s.hearAt ?? at]?.[0] ?? 0
+  if (s.type === 'listen') return [s.before, s.after ?? s.media].filter(Boolean).map(ref).map((one, i) => ({one, from: m.parts[i] + .05, to: (m.parts[i + 1] ?? s.d) - .1, past: 0}))
+  if (s.hear !== true) return s.hear ? [{one: ref(s.hear), from: first, to: s.d, past: 0}] : []
+  if (s.type === 'show') return listed(s.media).map(ref).map((one, i) => ({one, from: m.cuts[i], to: m.cuts[i + 1] ?? s.d, past: 0}))
+  const one = ref(listed(s.media ?? s.after ?? s.right)[0]); return one ? [{one, from: first, to: s.d, past: first}] : []
+}
+const tempo = rate => { let t = ''; for (; rate < .5; rate /= .5) t += ',atempo=0.5'; return rate === 1 ? t : `${t},atempo=${rate}` }
+
 export function mix({film, plan, cues, song, folder, out, log = () => {}}) {
   const total = Math.round(plan.seconds * SR), bed = song ? decode(song.file) : new Float32Array(total * 2), made = new Float32Array(total * 2), plain = mono(bed), kinds = load(join(ASSETS, 'sounds/sounds.json')), effects = {}
   if (song && bed.length / 2 < total - SR) log(`the music ends ${((total - bed.length / 2) / SR).toFixed(1)} s before the film does`)
   // Clips and recordings that should be heard push the music down while they play.
   const duck = new Float32Array(total).fill(1), heard = []
-  for (const s of plan.scenes) {
-    if (s.type === 'listen') { [s.before, s.after ?? s.media].filter(Boolean).map(ref).forEach((one, i) => { const m = film.media[one.id]; heard.push({s, one, file: join(folder, m.file), from: s.t0 + s.marks.parts[i] + .05, to: s.t0 + (s.marks.parts[i + 1] ?? s.d) - .1}) }); continue }
-    const one = s.hear === true ? ref(Array.isArray(s.media) ? s.media[0] : s.media ?? s.after) : ref(s.hear); if (!one) continue
+  for (const s of plan.scenes) for (const {one, from, to, past} of heardIn(s)) {
     const m = film.media[one.id]; if (!m) throw new Stop(`scene ${s.n}: no media "${one.id}" to hear`)
+    if (m.kind === 'image') { if (listed(s.media).length < 2) log(`scene ${s.n}: ${one.id} is a picture, so there is nothing to hear`); continue }
     if (m.kind === 'video' && !m.sound) { log(`scene ${s.n}: ${one.id} has no sound`); continue }
-    heard.push({s, one, file: join(folder, m.file), from: s.t0 + (s.marks[s.hearAt ?? {show: 'cuts', wipe: 'turn'}[s.type]]?.[0] ?? 0), to: s.t1})
+    const rate = one.rate ?? 1, start = (one.from ?? 0) + past * rate, long = Math.min(to - from, ((one.stop ?? 1e9) - start) / rate); if (long > 0) heard.push({s, file: join(folder, m.file), from: s.t0 + from, start, long, rate})
   }
   for (const h of heard) {
-    const long = h.to - h.from, d = decode(h.file, ['-ss', String(h.one.from ?? 0), '-t', String(long)]), level = Math.sqrt(sum(d.map(v => v * v)) / Math.max(1, d.length)) + 1e-9, gain = Math.min(12, amp(-17) / level * 1.0), at = Math.round(h.from * SR), soft = .12 * SR, frames = Math.min(d.length / 2, total - at)
+    const d = decode(h.file, ['-af', `atrim=start=${h.start}:duration=${h.long * h.rate},asetpts=PTS-STARTPTS${tempo(h.rate)}`]), level = Math.sqrt(sum(d.map(v => v * v)) / Math.max(1, d.length)) + 1e-9, gain = Math.min(12, amp(-17) / level * 1.0), at = Math.round(h.from * SR), soft = .12 * SR, frames = Math.min(d.length / 2, total - at)
     for (let i = 0; i < frames; i++) { const k = Math.min(1, i / soft, (frames - i) / (2 * soft)); made[2 * (at + i)] += d[2 * i] * gain * k; made[2 * (at + i) + 1] += d[2 * i + 1] * gain * k }
     for (let i = Math.max(0, at - .3 * SR); i < Math.min(total, at + frames + .5 * SR); i++) { const k = Math.min(1, (i - at + .3 * SR) / (.3 * SR), (at + frames + .5 * SR - i) / (.5 * SR)); duck[i] = Math.min(duck[i], 1 - k * (1 - amp(h.s.duck ?? -15))) }
   }
@@ -54,7 +66,7 @@ export function mix({film, plan, cues, song, folder, out, log = () => {}}) {
 
   // Where each effect starts and where it is loudest: a swell lands with its peak on the cut, a click with its start.
   const effect = name => effects[name] ??= (() => {
-    const e = film.sounds?.[name] ? {file: join(folder, film.sounds[name].file ?? film.sounds[name]), ...film.sounds[name]} : kinds[name] && {...kinds[name], file: join(ASSETS, 'sounds', kinds[name].file)}; if (!e || !existsSync(e.file)) throw new Stop(`no sound "${name}". Bundled: ${Object.keys(kinds).join(', ')}.`)
+    const mine = film.sounds?.[name], e = mine ? {...(typeof mine === 'string' ? {} : mine), file: join(folder, mine.file ?? mine)} : kinds[name] && {...kinds[name], file: join(ASSETS, 'sounds', kinds[name].file)}; if (!e || !existsSync(e.file)) throw new Stop(`no sound "${name}". Bundled: ${Object.keys(kinds).join(', ')}.`)
     const data = decode(e.file), m = mono(data), w = 240, rms = []; for (let i = 0; i + w <= m.length; i += w) { let q = 0; for (let k = 0; k < w; k++) q += m[i + k] ** 2; rms.push(Math.sqrt(q / w)) }
     const top = Math.max(...rms), peak = rms.indexOf(top) * w, first = rms.findIndex(v => v > top * .25) * w
     return {data, trim: e.trim ?? 0, anchor: (e.on ?? (peak - first > .1 * SR ? 'peak' : 'start')) === 'peak' ? peak : first}
@@ -76,13 +88,13 @@ export function mix({film, plan, cues, song, folder, out, log = () => {}}) {
 
   const raw = Buffer.from(made.buffer), loud = Math.sqrt(sum(made.map(v => v * v)) / made.length); if (loud < 1e-6) { log('the film has no sound'); return null }
   // Encoding makes peaks a little higher, more so in dense music. So the peak is measured in the encoded sound, the one that people hear.
-  let lift = -14 - 20 * Math.log10(loud) - .7, top = -2, got; const heardAs = out.replace(/\.\w+$/, '') + '.m4a'
-  for (let n = 0; n < 9; n++) {
-    ff(['-v', 'error', '-y', '-f', 'f32le', '-ac', '2', '-ar', String(SR), '-i', 'pipe:0', '-af', `volume=${lift.toFixed(3)}dB,aresample=192000,alimiter=limit=${amp(top).toFixed(5)}:attack=1.5:release=80:level=disabled,aresample=48000`, '-map_metadata', '-1', '-c:a', 'pcm_s24le', out], {input: raw, raw: true})
-    ff(['-v', 'error', '-y', '-i', out, ...AAC, heardAs]); got = measure(heardAs); const off = -14 - got.lufs, over = got.peak + 1.1; if (Math.abs(off) < .2 && over <= 0) break
+  let lift = -14 - 20 * Math.log10(loud) - .7, top = -2, got; const trial = mkdtempSync(join(tmpdir(), 'run-film-sound-')), heardAs = join(trial, 'heard.m4a')
+  try { whole(out, next => { for (let n = 0; n < 9; n++) {
+    ff(['-v', 'error', '-y', '-f', 'f32le', '-ac', '2', '-ar', String(SR), '-i', 'pipe:0', '-af', `volume=${lift.toFixed(3)}dB,aresample=192000,alimiter=limit=${amp(top).toFixed(5)}:attack=1.5:release=80:level=disabled,aresample=48000`, '-map_metadata', '-1', '-c:a', 'pcm_s24le', next], {input: raw, raw: true})
+    ff(['-v', 'error', '-y', '-i', next, ...AAC, heardAs]); got = measure(heardAs); const off = -14 - got.lufs, over = got.peak + 1.1; if (Math.abs(off) < .2 && over <= 0) break
     lift += off; if (over > 0) top -= over + .1
-  }
-  rmSync(heardAs, {force: true}); return {file: out, effects: cues.length, ...got}
+  } }) } finally { rmSync(trial, {recursive: true, force: true}) }
+  return {file: out, effects: cues.length, ...got}
 }
 
 // Finds the beats of a song: how much louder each moment is than the one before, the tempo that explains it best, and then the path of
