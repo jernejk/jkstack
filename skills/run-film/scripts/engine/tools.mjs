@@ -1,0 +1,53 @@
+// Finds what the film needs on this machine: ffmpeg, ffprobe and any Chrome. Nothing is installed or downloaded.
+import {spawn, spawnSync} from 'node:child_process'
+import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync} from 'node:fs'
+import {homedir, platform, tmpdir} from 'node:os'
+import {delimiter, dirname, join, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+
+export const ENGINE = dirname(fileURLToPath(import.meta.url)), SKILL = resolve(ENGINE, '../..'), ASSETS = join(SKILL, 'assets')
+export const FFMPEG = process.env.FFMPEG || 'ffmpeg', FFPROBE = process.env.FFPROBE || 'ffprobe', AAC = ['-c:a', 'aac', '-b:a', '224k', '-ar', '48000']
+export const load = (file, fallback) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch (e) { if (fallback !== undefined && e.code === 'ENOENT') return fallback; throw new Error(`${file}: ${e.message}`) } }
+export class Stop extends Error {}
+
+export function args(argv) {
+  const o = {_: []}
+  for (let i = 0; i < argv.length; i++) if (!argv[i].startsWith('--')) o._.push(argv[i]); else if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) o[argv[i].slice(2)] = true; else o[argv[i].slice(2)] = argv[++i]
+  return o
+}
+export function ff(list, {bin = FFMPEG, input, raw} = {}) {
+  const r = spawnSync(bin, bin === FFMPEG ? ['-hide_banner', '-nostdin', ...list] : list, {input, maxBuffer: 1 << 29, encoding: raw ? 'buffer' : 'utf8'})
+  if (r.error?.code === 'ENOENT') throw new Stop(`${bin} is not installed, or not on the path. Set FFMPEG and FFPROBE to its two programs.`)
+  if (r.status) throw new Error(`${bin} ${list.join(' ')}\n${r.stderr}`)
+  return raw ? r.stdout : (r.stdout || '') + (bin === FFMPEG ? r.stderr : '')
+}
+export function probe(file) {
+  const j = JSON.parse(ff(['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], {bin: FFPROBE})), v = j.streams.find(s => s.codec_type === 'video' && s.disposition?.attached_pic !== 1), a = j.streams.find(s => s.codec_type === 'audio'), sec = Number(j.format.duration) || 0
+  const [n, d] = (v?.avg_frame_rate ?? '0/1').split('/').map(Number), turn = Math.abs(Number(v?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? v?.tags?.rotate ?? 0)) % 180 === 90
+  const moving = v && sec > .15 && n > 0 && !/^(png|mjpeg|webp|bmp|tiff|jpegxl)$/.test(v.codec_name) || v?.codec_name === 'gif' && sec > .15
+  return {kind: moving ? 'video' : v ? 'image' : 'audio', ...(v ? {w: turn ? v.height : v.width, h: turn ? v.width : v.height} : {}), ...(moving ? {fps: Math.round(n / (d || 1) * 1000) / 1000, count: Math.max(1, Number(v.nb_frames) || Math.floor(sec * n / (d || 1)))} : {}), ...(moving || !v ? {sec: Math.round(sec * 100) / 100, sound: !!a} : {})}
+}
+
+const under = (base, ...tests) => { let at = [base]; for (const t of tests) at = at.flatMap(d => existsSync(d) && statSync(d).isDirectory() ? readdirSync(d).filter(f => t.test(f)).sort().reverse().map(f => join(d, f)) : []); return at }
+export function chrome() {
+  if (process.env.FILM_CHROME) { if (existsSync(process.env.FILM_CHROME)) return process.env.FILM_CHROME; throw new Stop(`FILM_CHROME points to ${process.env.FILM_CHROME}, which does not exist.`) }
+  const home = homedir(), mac = platform() === 'darwin', win = platform() === 'win32', cache = process.env.PLAYWRIGHT_BROWSERS_PATH || (mac ? join(home, 'Library/Caches/ms-playwright') : win ? join(process.env.LOCALAPPDATA ?? '', 'ms-playwright') : join(home, '.cache/ms-playwright'))
+  const shells = [...under(cache, /^chromium_headless_shell-/, /^chrome-/, /^(chrome-headless-shell|headless_shell)(\.exe)?$/), ...under(join(home, '.cache/puppeteer/chrome-headless-shell'), /./, /^chrome-headless-shell-/, /^chrome-headless-shell(\.exe)?$/)]
+  const apps = mac ? ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'].flatMap(a => [`/Applications/${a}.app/Contents/MacOS/${a}`, join(home, `Applications/${a}.app/Contents/MacOS/${a}`)])
+    : win ? [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA].filter(Boolean).flatMap(p => [join(p, 'Google/Chrome/Application/chrome.exe'), join(p, 'Microsoft/Edge/Application/msedge.exe')])
+    : ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge'].flatMap(n => (process.env.PATH ?? '').split(delimiter).map(p => join(p, n)))
+  const full = under(cache, /^chromium-/, /^chrome-/, /^(chrome|chrome\.exe|.*\.app)$/).map(f => f.endsWith('.app') ? join(f, 'Contents/MacOS', f.split(/[\\/]/).pop().replace(/\.app$/, '')) : f)
+  const found = [...shells, ...apps, ...full].find(existsSync)
+  if (!found) throw new Stop('No Chrome found. Install Chrome, Chromium or Edge, or set FILM_CHROME to its program.')
+  return found
+}
+// A browser without a window, with a profile of its own that is deleted afterwards.
+export function browse(url, onEnd) {
+  const profile = mkdtempSync(join(tmpdir(), 'run-film-')), bin = chrome()
+  const child = spawn(bin, ['--headless', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--metrics-recording-only', '--mute-audio', '--hide-scrollbars', '--window-size=640,360', '--disable-features=Translate,MediaRouter,OptimizationHints',
+    ...(platform() === 'linux' ? ['--disable-dev-shm-usage', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])] : []), '--remote-debugging-port=0', url], {stdio: ['ignore', 'ignore', 'pipe']})
+  let err = ''; child.stderr.on('data', d => { err = (err + d).slice(-4000) })
+  let gone = false; const clean = () => { try { rmSync(profile, {recursive: true, force: true, maxRetries: 8, retryDelay: 150}) } catch { /* the system clears its own temporary folder */ } }
+  child.on('error', e => onEnd?.(`${bin}: ${e.message}`)); child.on('close', code => { clean(); if (!gone) onEnd?.(`the browser stopped (${code}): ${err.split('\n').filter(l => /error|fatal|denied/i.test(l)).slice(-3).join(' | ')}`) })
+  return {close: () => new Promise(done => { gone = true; if (child.exitCode !== null) return done(); child.once('close', done); child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 3000).unref() })}
+}

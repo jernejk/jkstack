@@ -1,0 +1,83 @@
+// Gives the browser something to draw and the encoder something to encode. One small server on this machine, one to four browsers,
+// one ffmpeg. The same film.json and the same media always give the same film.
+import {createServer} from 'node:http'
+import {once} from 'node:events'
+import {spawn} from 'node:child_process'
+import {createReadStream, existsSync, statSync, writeFileSync} from 'node:fs'
+import {availableParallelism} from 'node:os'
+import {extname, join, normalize, sep} from 'node:path'
+import {AAC, ASSETS, browse, ENGINE, FFMPEG, Stop} from './tools.mjs'
+import {Reel} from './reel.mjs'
+
+const TYPES = {'.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf'}
+const PAGE = '<!doctype html><meta charset="utf-8"><title>run-film</title><script type="module" src="/engine/page.mjs"></script>'
+
+// jobs: {total, take(worker) -> job or null, frame(n, jpeg), board(jpeg)}
+async function session({folder, film, plan, scale = 1, quality = .95, workers = 1}, jobs) {
+  const reels = new Map(), roots = {'/engine/': ENGINE, '/assets/': ASSETS, '/film/': folder}, report = {small: []}; let settle, last = Date.now(), done = 0, look
+  const ended = new Promise((yes, no) => { settle = {yes, no} }), fail = text => settle.no(new Error(text))
+  const body = async req => { const p = []; for await (const c of req) p.push(c); return Buffer.concat(p) }
+  const server = createServer(async (req, res) => {
+    // Only the page that this server handed out may talk to it: no other name for this machine, and no other site open in a browser.
+    const own = `127.0.0.1:${server.address().port}`; if (req.headers.host !== own || (req.method === 'POST' && req.headers.origin !== 'http://' + own)) { res.writeHead(403); return res.end() }
+    last = Date.now(); const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname), w = url.searchParams.get('w') ?? '0', give = (type, data, code = 200) => { res.writeHead(code, {'content-type': type, 'cache-control': 'no-store'}); res.end(data) }
+    try {
+      if (path === '/') return give('text/html; charset=utf-8', PAGE)
+      if (path === '/film.json') return give('application/json', JSON.stringify({film, plan, scale, quality}))
+      if (path === '/next') { const job = await jobs.take(w); return give('application/json', JSON.stringify(job ?? {done: true})) }
+      if (path === '/ready') { look ??= JSON.parse(String(await body(req))); return give('text/plain', 'ok') }
+      if (path === '/error') { const text = String(await body(req)); give('text/plain', 'ok'); return fail(text) }
+      if (path === '/done') { report.small.push(...JSON.parse(String(await body(req))).small); give('text/plain', 'ok'); if (++done === workers) settle.yes(); return }
+      if (path === '/board') { await jobs.board(await body(req)); return give('text/plain', 'ok') }
+      if (path.startsWith('/frame/')) { await jobs.frame(Number(path.slice(7)), await body(req)); return give('text/plain', 'ok') }
+      if (path.startsWith('/clip/')) {
+        const [id, n] = [path.slice(6, path.lastIndexOf('/')), Number(path.slice(path.lastIndexOf('/') + 1))], m = film.media[id], key = w + '/' + id
+        if (!reels.has(key)) reels.set(key, new Reel(join(folder, m.file), m))
+        return give('image/jpeg', await reels.get(key).frame(n))
+      }
+      const root = Object.keys(roots).find(r => path.startsWith(r)), file = root && normalize(join(roots[root], path.slice(root.length)))
+      if (!file || !file.startsWith(normalize(roots[root]).replace(/[\\/]$/, '') + sep) || !existsSync(file) || !statSync(file).isFile()) return give('text/plain', 'no such file: ' + path, 404)
+      res.writeHead(200, {'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'no-store'}); createReadStream(file).pipe(res)
+    } catch (e) { if (!res.headersSent) give('text/plain', e.message, 500); if (path.startsWith('/frame') || path === '/board' || path === '/next') fail(e.message) }
+  })
+  server.listen(0, '127.0.0.1'); await once(server, 'listening')
+  const watch = setInterval(() => { if (Date.now() - last > 90000) fail('the browser has not answered for 90 seconds') }, 5000), at = `http://127.0.0.1:${server.address().port}/?w=`
+  const browsers = []; ended.catch(() => {})
+  try { for (let i = 0; i < workers; i++) browsers.push(browse(at + i, fail)); await ended } finally { clearInterval(watch); for (const r of reels.values()) r.close(); await Promise.all(browsers.map(b => b.close())); server.closeAllConnections(); server.close() }
+  report.small = [...new Map(report.small)]; report.look = look
+  return report
+}
+
+export async function stills(set, times, name) {
+  const files = []; let given = false
+  const report = await session(set, {take: () => given ? null : (given = true, {from: 0, to: times.length, times}), frame: (n, jpeg) => { files[n] = name(times[n], n); writeFileSync(files[n], jpeg) }})
+  return {files, ...report}
+}
+export async function board(set, file, {cols = 4} = {}) {
+  const cells = set.plan.scenes.flatMap(s => s.look.map((l, i) => ({t: s.t0 + l, text: s.text ?? `${s.n} ${s.type}${s.look.length > 1 ? ' ' + 'abcdefgh'[i] : ''}   ${(s.t0 + l).toFixed(1)} s`}))); let given = false
+  const report = await session({...set, scale: .5}, {take: () => given ? null : (given = true, {board: true, cells, cols}), board: jpeg => writeFileSync(file, jpeg)})
+  return {file, cells: cells.length, ...report}
+}
+function encoder(out, {fps, crf, preset, audio, title, height}) {
+  const a = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-i', 'pipe:0', ...(audio ? ['-i', audio, '-map', '0:v', '-map', '1:a', ...AAC] : [])]
+  // The colour tags have to sit on the pictures themselves, or players guess from the JPEGs.
+  a.push('-vf', `${height ? `scale=-2:${height}:flags=lanczos,` : ''}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709`, '-c:v', 'libx264', '-preset', preset, '-crf', String(crf), '-profile:v', 'high', '-map_metadata', '-1', ...(title ? ['-metadata', 'title=' + title] : []), '-movflags', '+faststart', out)
+  const child = spawn(FFMPEG, a, {stdio: ['pipe', 'ignore', 'pipe']}), closed = once(child, 'close'); let err = ''; child.stderr.on('data', d => { err += d }); child.stdin.on('error', () => {})
+  return {
+    async write(b) { if (child.exitCode !== null) throw new Error('ffmpeg stopped: ' + err); if (!child.stdin.write(b)) await Promise.race([once(child.stdin, 'drain'), closed]) },
+    async end() { child.stdin.end(); const [code] = await closed; if (code) throw new Error('ffmpeg: ' + err) }, kill: () => child.kill('SIGKILL')
+  }
+}
+export async function movie(set, out, {fps = 30, from = 0, to = set.plan.seconds, audio, crf = 18, preset = 'medium', title, jobs, progress} = {}) {
+  const first = Math.round(from * fps), last = Math.round(Math.min(to, set.plan.seconds) * fps), chunk = fps * 2, workers = Math.max(1, Math.min(jobs ?? Math.min(3, Math.ceil(availableParallelism() / 4)), Math.ceil((last - first) / chunk)))
+  if (last <= first) throw new Stop('nothing to render between these two times')
+  const video = encoder(out, {fps, crf, preset, audio, title}), waiting = new Map(); let next = first, want = first, writing = Promise.resolve(), wake = [], begun = Date.now(), told = begun
+  try {
+    // Pictures arrive out of order and leave in order. A browser that is far ahead waits, so few of them pile up.
+    const report = await session({...set, workers}, {
+      take: async () => { while (next < last && next - want > chunk * (workers + 1)) await new Promise(r => wake.push(r)); if (next >= last) return null; const a = next; next = Math.min(last, next + chunk); return {from: a, to: next, fps} },
+      frame: (n, jpeg) => { waiting.set(n, jpeg); writing = writing.then(async () => { while (waiting.has(want)) { const b = waiting.get(want); waiting.delete(want++); await video.write(b) } wake.splice(0).forEach(r => r()); if (progress && Date.now() - told > 15000) { told = Date.now(); progress((want - first) / (last - first), (want - first) / ((Date.now() - begun) / 1000)) } }); return writing }
+    })
+    await writing; await video.end(); return {file: out, pictures: last - first, took: (Date.now() - begun) / 1000, workers, ...report}
+  } catch (e) { video.kill(); throw e }
+}
