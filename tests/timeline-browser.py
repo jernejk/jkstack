@@ -666,6 +666,12 @@ def hostile_page(browser, work):
     look()
     says = page.locator("#ov-outlook").inner_text()
     assert "One helper is left" not in says and "Suggested" not in says and "one lane working" in says and "What works." in says, says
+    # While it runs, the gallery starts with what was made for the owner, and an hour of age costs a point.
+    aged = lambda n, score, hours: {**whole["media"]["items"][n], "score": score, "t": stamp(now - timedelta(hours=hours))}
+    served["front"], served["media"] = front, {**whole["media"], "items": [aged(0, 30, 0), aged(1, 43, 5), aged(2, 43, 20)]}
+    look()
+    order = page.evaluate("[...document.querySelectorAll('#ov-made .ov-made img')].map(i => i.src.match(/a00\\d/)[0])")
+    assert order == ["a002", "a001", "a003"], order
     # A run of which nothing could be backed up still says what was left alone.
     served["media"] = {"v": 1, "backedUp": 0, "items": []}
     look()

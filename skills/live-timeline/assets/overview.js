@@ -140,7 +140,7 @@ ${links.length ? `<p class="ov-links">${links.map((l, i) => `<a class="btn ${i ?
 ${basis.length && !o.why ? `<ul>${basis.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</div>
 ${range ? `<div class="ov-range" role="img" aria-label="Loose finish range: from ${clock(low)} to ${clock(high)}"><span class="rail"></span><span class="band" style="left:${a}%;width:${Math.max(3, b - a)}%"></span>
 <span class="end" style="left:${Math.max(7, a)}%">${clock(low)}</span>${b - a > 14 ? `<span class="end" style="left:${Math.min(91, b)}%">${clock(high)}</span>` : ''}
-${ticks.map(m => `<span class="tk" style="left:${x(m)}%">${m < 60 ? m + ' min' : m / 60 + ' h'}</span>`).join('')}<span class="fine">${esc(o.low && p.low && (o.low > p.low * 1.05 || o.high < p.high * .95) ? `Narrowed from ${loose(p.low)} to ${loose(p.high)}, the usual range at this point.` : 'From how long finished runs still had at this point; about 3 in 4 ended inside.')}</span></div>` : ''}</div>
+${ticks.map(m => `<span class="tk" style="left:${x(m)}%">${m < 60 ? m + ' min' : m / 60 + ' h'}</span>`).join('')}<span class="fine">${esc(o.low && p.low && (o.low > p.low * 1.05 || o.high < p.high * .95) ? `About 3 in 4 runs still had ${loose(p.low)} to ${loose(p.high)} to go at this point. What was said in this one narrows it.` : 'From how long finished runs still had at this point; about 3 in 4 ended inside.')}</span></div>` : ''}</div>
 ${arr(o.left).length ? `<ul class="ov-left">${arr(o.left).filter(l => l && l.text).slice(0, 12).map(l => `<li class="${/^(done|doing|next|maybe)$/.test(l.state) ? l.state : 'next'}"><i></i><span>${rich(l.text)}</span></li>`).join('')}</ul>` : ''}
 <div class="ov-opts" aria-label="What you can do">
 ${card('run', 'Let it run', `${get(run.get, run.cost || run.skip)}${run.get ? '' : '<p>Everything it has planned, whenever it gets there.</p>'}`)}
@@ -324,7 +324,9 @@ ${ns.map(n => `<g class="nd ${st(n.state)}" data-st="${st(n.state)}">${n.note ? 
     if (!M.length && !out) return '';
     const K = [['all', 'Everything'], ['video', 'Clips'], ['image', 'Pictures'], ['audio', 'Sound']].map(([k, l]) => [k, l, k === 'all' ? M.length : M.filter(m => m.kind === k).length]).filter(x => x[2]);
     if (!K.some(k => k[0] === S.kind)) S.kind = 'all';
-    const list = M.filter(m => S.kind === 'all' || m.kind === S.kind).sort((a, b) => !!a.odd - !!b.odd || (done() ? (b.score || 0) - (a.score || 0) : 0) || T(b.t) - T(a.t)), cut = S.all ? list : list.slice(0, 12);
+    // What was made for the owner first. While it runs, an hour of age costs a point, so new work rises.
+    const till = T(P.asOf) || Date.now(), worth = m => (m.score || 0) - (done() ? 0 : (till - T(m.t)) / 36e5 || 0);
+    const list = M.filter(m => S.kind === 'all' || m.kind === S.kind).sort((a, b) => !!a.odd - !!b.odd || worth(b) - worth(a) || T(b.t) - T(a.t)), cut = S.all ? list : list.slice(0, 12);
     const says = [kept > M.length ? `${plural(M.length, 'pick')} here; ${plural(kept, 'file')} backed up` : '',
       out ? `${plural(out, 'file')} not backed up: ${[+away.outside ? `${+away.outside} outside its folders` : '', +away.big ? `${+away.big} over the size limits` : ''].filter(Boolean).join(', ')}` : ''].filter(Boolean).join(' · ');
     return `<section class="ov-s wide" id="ov-made">${head({ title: 'Everything it made' }, says ? `<span class="mut">${says}</span>` : '')}
