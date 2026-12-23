@@ -55,7 +55,10 @@ def local_tz():
 def detected(source):
     """A source spec; auto is the session this process runs in."""
     if source != "auto":
-        readers.parse(source)
+        try:
+            readers.parse(source)
+        except ValueError as exc:
+            sys.exit(f"--{exc}")
         return source
     kind, spec = readers.detect()
     if not spec:

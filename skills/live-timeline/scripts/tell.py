@@ -14,7 +14,8 @@ Presets: haiku, sonnet, opus (claude command), luna, sol, astra (codex command);
 lead's own provider is asked, so nobody new sees the transcript; when its command is missing, or it is not clear whose model led the work, no
 model is asked at all. A call is booked before it is made, at twice what answers took so far, and a failed one stays booked. When that does not
 fit into the day's limit, the call is not made. So only a runaway answer can pass the limit, and only once: Claude Code stops one at four times
-the booked length, codex and other commands do not stop it.
+the booked length, codex and other commands do not stop it. When the provider refuses a call, because the plan is used up or nobody is signed
+in, nothing is booked, and the watcher asks again an hour later.
 The models get no tools, and what they answer goes through the same checks as everything else on the page: patch.py for beats, front.py
 for the Overview.
 """
@@ -50,6 +51,8 @@ OWN = {"claude": ("haiku", "sonnet"), "codex": ("luna", "sol")}
 LIMITS = {"everyMin": 30, "redrawMin": 45, "redrawsPerDay": 16, "maxTokensPerDay": 400000}
 ANSWER, PICTURE = {"scout": 8000, "teller": 24000}, 1600  # tokens an answer and a contact sheet may take; answers so far took half of that at most
 TRIES = 3  # failed attempts at the last telling before somebody has to look
+WAIT = 60  # minutes until the watcher asks again after the provider refused a call
+QUIET = ["no news worth a model"]
 LENSES = ("game", "interface", "feature", "bug", "performance", "architecture", "research", "ops", "media", "writing")
 BEATS = ("decision", "success", "breakthrough", "fail", "review", "update")
 CHUNK, LATE = 14000, 60000  # characters of record per call, and at most when catching up on a run that is already going
@@ -172,6 +175,17 @@ class Failed(RuntimeError):
         self.use = use
 
 
+class Refused(Failed):
+    """The provider did not take the call, so nothing was spent: the plan is used up, nobody is signed in, or there is no connection."""
+
+
+def no_answer(why, use, otherwise):
+    """The error of a call without an answer, in the provider's own words. An answer that broke off halfway did spend something."""
+    why = str(why or "").strip()[-400:] or otherwise
+    taken = use or record.readers.cause(why) in ("an error", "context full") or re.search(r"\bstream\b", why, re.I)
+    return (Failed if taken else Refused)(why, use)
+
+
 def size(text):
     """The tokens a text can take: one for two bytes. English takes about half as many."""
     return len(text.encode("utf-8")) // 2
@@ -194,7 +208,7 @@ def ask_claude(who, system, prompt, images, folder, cap):
     u = last.get("usage") or {}
     use = {"in": sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")), "out": u.get("output_tokens") or 0, "usd": round(last.get("total_cost_usd") or 0, 5)}
     if last.get("type") != "result" or last.get("is_error"):
-        raise Failed(str(last.get("result") or run.stderr or run.stdout)[-400:].strip() or "claude gave no answer", use if use["in"] else {})
+        raise no_answer(last.get("result") or run.stderr or run.stdout, use if use["in"] else {}, "claude gave no answer")
     return last.get("result") or "", use if use["in"] else {}
 
 
@@ -212,14 +226,17 @@ def ask_codex(who, system, prompt, images, folder, cap):
            "-c", 'web_search="disabled"', "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--json", "-o", str(answer),
            *flags_of_exec("--ignore-user-config", "--ignore-rules"), *[x for f in SPARE if f in known for x in ("--disable", f)], *[x for i in images for x in ("-i", str(i))], "-"]
     run = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", cwd=folder, timeout=900, env=bare_env())
-    use = {}
+    use, said = {}, ""
     for row in run.stdout.splitlines():
-        if '"usage"' in row and row.startswith("{"):
+        if row.startswith("{") and ('"usage"' in row or '"error"' in row):
             with contextlib.suppress(ValueError, AttributeError):
-                u = json.loads(row).get("usage") or {}
+                event = json.loads(row)
+                u = event.get("usage") or {}
                 use = {"in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0} if u.get("input_tokens") else use
+                if event.get("type") in ("error", "turn.failed"):  # the reason stands here; stderr holds warnings that have nothing to do with it
+                    said = event.get("message") or (event.get("error") or {}).get("message") or said
     if run.returncode or not answer.is_file():
-        raise Failed((run.stderr or run.stdout)[-400:].strip() or "codex gave no answer", use)
+        raise no_answer(said or run.stderr or run.stdout, use, "codex gave no answer")
     return answer.read_text(encoding="utf-8"), use
 
 
@@ -426,6 +443,8 @@ def teller_prompt(s, pulse, t, rows, deep):
     system = TELLER + (HERE / "FRONT.md").read_text(encoding="utf-8") + "\n\n" + "\n\n".join(guides)
     p, age = pulse["pace"], (datetime.fromisoformat(pulse["run"]["last"]) - datetime.fromisoformat(pulse["run"]["start"])).total_seconds() / 60
     lines = ["<run>", f"{story['run'].get('title')}. Started {local(pulse['run']['start'])}; {'finished' if over else 'last activity'} {local(pulse['run']['last'])}, after {record.pace.dur(age)}."]
+    if pulse["run"].get("stopped"):
+        lines.append(f"The lead did not finish: it broke off ({pulse['run']['stopped']}). Say in the headline that the work stopped, and in the open points what is not done.")
     if not over:
         lines.append(f"The recorder's range: {p['phase']}, " + (f"{p['low']} to {p['high']} minutes from now, " if p.get("low") else "") + "because " + "; ".join(p.get("basis") or []) + ".")
         plan = pulse.get("plan") or {}
@@ -440,7 +459,7 @@ def teller_prompt(s, pulse, t, rows, deep):
     lines += ["</owner>", "<helpers>"]
     for x in pulse["lanes"]:
         end = datetime.fromisoformat(x["end"]) if x.get("end") else datetime.fromisoformat(pulse["run"]["last"])
-        lines.append(f"- {'the lead' if x.get('lead') else x.get('short') or x['name']} ({x.get('model') or 'model unknown'}), {x['state']}, {record.pace.dur(max(0, (end - datetime.fromisoformat(x['start'])).total_seconds() / 60))}"
+        lines.append(f"- {'the lead' if x.get('lead') else x.get('short') or x['name']} ({x.get('model') or 'model unknown'}), {x['state']}{' (' + x['why'] + ')' if x.get('why') else ''}, {record.pace.dur(max(0, (end - datetime.fromisoformat(x['start'])).total_seconds() / 60))}"
                      + (f": {feed.gist(x['now']['text'], 420 if x.get('lead') else 160)}" if x.get("now") and (x["state"] == "running" or x.get("lead")) else ""))
     lines += ["</helpers>", "<story>"]
     chapters, last = story.get("chapters") or [], None
@@ -555,12 +574,16 @@ class Pass:
         try:
             text, use = ask(who, system, prompt, images, ANSWER[what])
             self.booked(call, use)
+        except Refused:
+            self.book["calls"].remove(call)
+            raise
         except Failed as exc:
             self.booked(call, exc.use)
             raise
         finally:
             call["sec"] = round(time.time() - began, 1)
             record.jsave(STATE, self.book)
+        self.book.pop("wait", None)
         validate.put(KEEPER / f"last-{what}.txt", text)
         return answer_of(text)
 
@@ -646,9 +669,15 @@ class Pass:
             who["effort"] = "medium"
         system, prompt, images, seen, mode = teller_prompt(self.s, self.pulse, self.book, self.rows, deep)
         self.room("teller", system, prompt, images)
+        before = self.book.get("redrawnAt")
         self.book["redrawnAt"] = now().isoformat(timespec="seconds")
         self.book["redraws"].append(self.book["redrawnAt"])  # an attempt counts, so that a failing one does not eat the day
-        got = self.ask(who, "teller", system, prompt, images)
+        try:
+            got = self.ask(who, "teller", system, prompt, images)
+        except Refused:
+            self.book["redrawnAt"] = before
+            self.book["redraws"].pop()
+            raise
         by = " and ".join(dict.fromkeys(name_of(x) for x in (self.scout, who) if x))
         done = [c for c in self.book["calls"]]
         told = {"by": by, "passes": len(done), "tokens": sum(c["in"] + c["out"] for c in done)}
@@ -658,10 +687,18 @@ class Pass:
         c = self.book["calls"][-1]
         return [f"teller ({c['who']}, {mode}): {c['in']:,} + {c['out']:,} tokens, {c['sec']:.0f} s"] + ["  " + n for n in notes]
 
-    def run(self, deep=False):
+    def waits(self):
+        """What the telling waits for after a refusal, or None."""
+        w = self.book.get("wait") or {}
+        return f"no model is asked before {local(w['until'])}, because the provider refused: {w['why']}" if w.get("until", "") > now().isoformat(timespec="seconds") else None
+
+    def run(self, deep=False, patient=False):
+        """One pass. patient: after a refusal, wait an hour before the next try. Somebody who starts a telling by hand is not made to wait."""
         out = []
         if not (self.scout and self.teller):
             return [f"no model asked: {nobody(self.s)}"]
+        if patient and self.waits():
+            return QUIET
         try:
             rows = self.fresh()
             if rows and (deep or self.scout_due(rows)):
@@ -670,6 +707,9 @@ class Pass:
                 out += self.redraw(deep)
         except Limit as exc:
             out.append(str(exc))
+        except Refused as exc:
+            self.book["wait"] = {"until": (now() + timedelta(minutes=WAIT)).isoformat(timespec="seconds"), "why": feed.gist(str(exc), 220)}
+            out.append(f"warn: {self.waits()}")
         except (RuntimeError, ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, SystemExit) as exc:
             if isinstance(exc, SystemExit) and not str(exc.code or "").startswith("patch"):
                 raise
@@ -680,7 +720,7 @@ class Pass:
                 if self.book["tries"][1] >= TRIES:
                     out.append(f"the last telling failed {self.book['tries'][1]} times; run live/tell.py --deep once the cause is fixed")
         self.save()
-        return out or ["no news worth a model"]
+        return out or QUIET
 
 
 def status(p):
@@ -688,6 +728,8 @@ def status(p):
     print(f"scout {name_of(p.scout)}, teller {name_of(p.teller)}; read {p.book['read']} of {p.rows[-1]['n'] if p.rows else 0} signals")
     if not (p.scout and p.teller):
         print("  " + nobody(p.s))
+    if p.waits():
+        print("  " + p.waits())
     print(f"  last 24 hours: {p.spent():,} of {p.set['maxTokensPerDay']:,} tokens, {p.set['redrawsPerDay'] - p.redraws_left()} of {p.set['redrawsPerDay']} redraws")
     for what in ("scout", "teller"):
         own = [c for c in calls if c["what"] == what]

@@ -1505,7 +1505,7 @@ function updateText(R, r) {
     }
   } else {
     L.push(r === 'all' ? 'What happened:' : r === 'look' ? `New since your last look (${look.at ? fmt.dayTime(look.at) : 'first visit'}):` : `Since ${fmt.dayTime(from)}:`);
-    if (!beats.length) L.push(R.finished ? '- Run complete. No new milestones in this period.' : '- No new milestones in this period.');
+    if (!beats.length) L.push(R.finished ? '- The run is over. No new milestones in this period.' : '- No new milestones in this period.');
     for (const e of beats) L.push(`- ${fmt.dayTime(e.t)} ${MARK[e.kind] || '·'} ${e.title}${say(e, 'summary')}`);
   }
   if (R.running.length) { L.push('', 'In progress:'); for (const e of R.running) L.push(`- ${e.title} (since ${fmt.dayTime(e.t)})`); }
@@ -1599,8 +1599,9 @@ function freshness(R) {
   if (feedState === 'bad') return { cls: 'stale', text: 'Feed unreadable', note: 'retrying', short: '' };
   if (feedState === 'stale') return { cls: 'stale', text: 'Last good copy' + (lastGoodAt ? ' ' + fmt.time(lastGoodAt) : ''), note: 'newest file unreadable', short: '' };
   if (!R) return { cls: 'stale', text: 'Loading…', note: '', short: '' };
-  if (R.finished) return { cls: 'done', text: 'Finished', note: 'updated ' + fmt.dayTime(R.updated || R.end), short: fmt.dayTime(R.updated || R.end) };
   const rec = extra.pulse?.run, recAt = Date.parse(extra.pulse?.asOf); // the recorder knows more than a feed nobody has written to yet
+  if (rec?.stopped) return { cls: 'stale', text: 'Stopped', note: `${rec.stopped} · ${fmt.dayTime(Date.parse(rec.end))}`, short: String(rec.stopped) };
+  if (R.finished) return { cls: 'done', text: 'Finished', note: 'updated ' + fmt.dayTime(R.updated || R.end), short: fmt.dayTime(R.updated || R.end) };
   if (rec?.state === 'done' && !R.running.length) return { cls: 'done', text: 'Finished', note: fmt.dayTime(Date.parse(rec.end)), short: fmt.dayTime(Date.parse(rec.end)) };
   if (recAt > (R.updated || 0) && clockNow() - recAt < R.stale) return { cls: 'live', text: 'Live', note: 'updated ' + fmt.ago(recAt), short: fmt.time(recAt) };
   const quiet = R.updated ? clockNow() - R.updated : 0;
@@ -1739,7 +1740,7 @@ const stage = (() => {
       kicker = `${ICON.measures} ${m.points.length === 1 ? 'Single reading' : 'Measure'}`;
       chart = measure(m);
     } else {
-      kicker = `${esc(R.run.eyebrow || (R.finished ? 'Run complete' : 'The story so far'))} <span>${fmt.date(R.start)}</span>`;
+      kicker = `${esc(R.run.eyebrow || (R.finished ? 'The whole story' : 'The story so far'))} <span>${fmt.date(R.start)}</span>`;
       const status = R.headline.status;
       lines = R.digest.length ? R.digest : [[status?.text, status?.note].filter(Boolean).join(' · ')];
     }

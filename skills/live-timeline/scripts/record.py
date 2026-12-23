@@ -445,8 +445,10 @@ class Recorder:
                 if old is None:
                     self.sig(lane["start"], "lane", lid, f"started: {lane.get('name') or lid}", model=lane.get("model"))
                 if lane["state"] != "running" and (old or {}).get("state", "running") == "running":
-                    self.sig(lane.get("end") or lane["start"], "lane", lid, "finished" if lane["state"] == "done" else "failed", bad=lane["state"] == "failed")
+                    self.sig(lane.get("end") or lane["start"], "lane", lid, "finished" if lane["state"] == "done" else f"failed: {lane['why']}" if lane.get("why") else "failed", bad=lane["state"] == "failed")
             s["lanes"][lid] = {**(old or {}), **lane, "end": lane.get("end")}
+            if lane["state"] != "failed":
+                s["lanes"][lid].pop("why", None)
             if lane.get("lead"):
                 was = s["led"].get(spec) or []
                 s["led"][spec] = [*was, *(m for m in lane.get("models") or [] if m not in was)]  # all that wrote this transcript, also before a switch: tell.provider()
@@ -530,7 +532,7 @@ class Recorder:
         for lane in sorted(s["lanes"].values(), key=lambda x: (not x.get("lead"), x.get("start") or "")):
             count = s["counts"].get(lane["id"], {})
             lanes.append({k: v for k, v in {"id": lane["id"], "name": lane.get("name"), "short": lane.get("short"), "model": lane.get("model"), "lead": lane.get("lead"),
-                                            "state": lane.get("state"), "start": lane.get("start"), "end": lane.get("end"),
+                                            "state": lane.get("state"), "why": lane.get("why"), "start": lane.get("start"), "end": lane.get("end"),
                                             "now": s["now"].get(lane["id"]), "tools": count.get("tools"), "commits": count.get("commits"),
                                             "edits": count.get("edits")}.items() if v})
         facts = {"start": start, "end": lead.get("end") or last, "state": state, "last": last, "plan": s["plan"], "asks": s["asks"],
@@ -549,7 +551,7 @@ class Recorder:
         left = {"outside": len(s["outside"]), "big": len(self.vault.get("left") or {})}
         return self.hide({"v": 1, "asOf": now.isoformat(timespec="seconds"),
                 "run": {"title": s["run"].get("title"), "start": start, "end": facts["end"] if state == "done" else None, "last": last, "state": state,
-                        "prs": s["run"].get("prs") or []},
+                        "prs": s["run"].get("prs") or [], **({"stopped": lead.get("why") or "an error"} if state == "done" and lead.get("state") == "failed" else {})},
                 "lanes": lanes, "beat": {"from": first * 600, "step": step * 600, "lanes": beat}, "you": self.replies(), "asks": s["asks"],
                 "plan": {k: v for k, v in s["plan"].items()}, "ships": s["ships"][-60:], "checks": s["checks"][-30:],
                 "counts": {"commits": sum(c.get("commits", 0) for c in s["counts"].values()), "edits": sum(c.get("edits", 0) for c in s["counts"].values()),

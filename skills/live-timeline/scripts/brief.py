@@ -110,7 +110,7 @@ def main():
             if not (c.get("digest") and len(inside) > 12 and not keys):
                 out += ["  " + line(e) for e in keys]
     else:
-        out += [line(e) for e in beats] or ["- Run complete. No new milestones in this period." if run.get("done") else "- No new milestones in this period."]
+        out += [line(e) for e in beats] or ["- The run is over. No new milestones in this period." if run.get("done") else "- No new milestones in this period."]
     running = [e for e in ev if e["kind"] == "start" and e.get("state") == "running"]
     if running:
         out += ["", "In progress:"] + [f"- {e['title']} (since {hm(e)})" for e in running]

@@ -233,6 +233,70 @@ class RunPage(unittest.TestCase):
             self.env.pop(key)
         done = run(sys.executable, SKILL / "scripts/init.py", self.base / "none", "--source", "auto", env=self.env, ok=False)
         self.assertIn("no session id found", done.stderr)
+        done = run(sys.executable, SKILL / "scripts/init.py", self.base / "none", "--source", "codex:", env=self.env, ok=False)
+        self.assertNotIn("Traceback", done.stderr)
+        self.assertRegex(done.stderr, "^--source .*codex")
+
+    def test_a_helper_that_broke_off_did_not_finish(self):
+        root = self.t3()
+        con = sqlite3.connect(self.home / ".t3/userdata/statev2.sqlite")
+        self.addCleanup(con.close)
+        stops = lambda n, tid, rid, minute, **failure: (
+            con.execute("update orchestration_v2_projection_runs set status = 'failed', completed_at = ? where run_id = ?", (at(minute), rid)),
+            con.execute("insert into orchestration_v2_projection_turn_items values (?, ?, ?, 'error', 'failed', ?, ?)", (tid, rid, n, at(minute), json.dumps({"title": "It ended early", "failure": failure}))), con.commit())
+        stops(3, "th_kid", "r2", 40, **{"class": "usage_limit", "message": "You’ve hit your usage limit. Visit https://shop.example/sam@shop.example to buy more or try again at 8:00 AM."})
+        work, _ = self.init(f"t3:{root}")
+        lane = lambda name: next(x for x in self.load(work, "pulse.json")["lanes"] if x["id"] == name)
+        self.assertEqual((lane("checkout")["state"], lane("checkout")["why"]), ("failed", "usage limit"))
+        end = next(e for e in self.load(work, "events.json")["events"] if e["lane"] == "checkout" and e["kind"] == "fail")
+        self.assertEqual(end["title"], "Checkout form stopped: usage limit")
+        self.assertIn("failed: usage limit", [r["x"] for r in self.signals(work) if r["lane"] == "checkout"])
+        self.assertNotIn("stopped", self.load(work, "pulse.json")["run"], "the lead goes on")
+        for name in ("pulse.json", "events.json", "keeper/signals.jsonl"):
+            self.assertNotIn("shop.example", (work / "live" / name).read_text(encoding="utf-8"), "the provider's sentence can name an account")
+
+        con.execute("insert into orchestration_v2_projection_runs values ('r3', 'th_kid', 2, 'running', ?, null, ?)", (at(50), json.dumps({"modelSelection": {"model": "gpt-6.2-sol"}})))
+        con.commit()
+        self.live(work, "record.py")
+        self.assertEqual((lane("checkout")["state"], lane("checkout").get("why")), ("running", None), "picked up again")
+        stops(4, "th_kid", "r3", 55)
+        self.live(work, "record.py")
+        self.assertEqual((lane("checkout")["state"], lane("checkout")["why"]), ("failed", "an error"), "no reason given")
+
+        stops(3, "th_lead", "r1", 60, message="Selected model is at capacity. Please try a different model.")
+        self.live(work, "record.py")
+        run_, head = self.load(work, "pulse.json")["run"], self.load(work, "events.json")["headline"]["status"]
+        self.assertEqual((run_["state"], run_["stopped"]), ("done", "provider overloaded"))
+        self.assertEqual((head["tone"], head["text"]), ("bad", "Stopped: provider overloaded"))
+
+    def test_a_lead_that_broke_off_brought_no_result(self):
+        claude, codex = self.claude(), self.codex()
+        thread = next((self.home / ".codex").rglob("*.jsonl"))
+
+        def turn(*events):
+            with thread.open("a", encoding="utf-8") as f:
+                f.writelines(json.dumps({"timestamp": at(minute), "type": "event_msg", "payload": p}, separators=(",", ":")) + "\n" for minute, p in events)
+
+        def says(minute, text, **more):
+            with claude.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"parentUuid": None, "type": "assistant", "timestamp": at(minute), **more, "message": {
+                    "role": "assistant", "model": "<synthetic>" if more else "claude-opus-5-6", "content": [{"type": "text", "text": text}]}}) + "\n")
+
+        turn((20, {"type": "task_started"}), (21, {"type": "task_complete", "last_agent_message": None, "error": {"message": "You’ve hit your usage limit.", "codex_error_info": "usage_limit_exceeded"}}))
+        says(50, "Login reached its time limit · Please run /login", isApiErrorMessage=True, error="authentication_failed")
+        for source, why, on in ((f"codex:{codex}", "usage limit", lambda: turn((60, {"type": "task_started"}), (61, {"type": "task_complete", "last_agent_message": "Done."}))),
+                                (f"claude:{claude}", "not signed in", lambda: (says(61, "The footer is warm, too."), os.utime(claude, (START.timestamp(),) * 2)))):
+            work, _ = self.init(source, name=source[:6])
+            state = lambda: (self.load(work, "pulse.json")["run"].get("stopped"), self.load(work, "events.json")["headline"]["status"]["text"])
+            self.assertEqual(state(), (why, f"Stopped: {why}"))
+            self.assertNotIn("/login", " ".join(r["x"] for r in self.signals(work)), "the harness said that, not the agent")
+            on()
+            self.live(work, "record.py")
+            self.assertEqual(state(), (None, "Finished"), "it went on and came to its end")
+        said = {"You've hit your limit · resets 8am": "usage limit", "Your credit balance is too low": "usage limit", "429 Too Many Requests": "rate limit", "Invalid API key · Please run /login": "not signed in",
+                "Prompt is too long": "context full", "API Error: 529 Overloaded": "provider overloaded", "error sending request for url (https://example.org/)": "connection lost",
+                "stream disconnected before completion: Transport error": "connection lost", "assigning a signing key failed": "an error", "exit status 1": "an error", "": "an error"}
+        self.assertEqual(self.inside(work, f"print([record.readers.cause(x) for x in {list(said)!r}])").stdout.strip(), str(list(said.values())))
 
     def test_only_news_is_read_and_nothing_is_told_twice(self):
         path = self.claude()
@@ -827,6 +891,40 @@ class RunPage(unittest.TestCase):
         self.inside(work, "with record.alone(): p = tell.Pass(); p.book['read'] = 0; p.save()")
         self.assertIn("warn: Failed", self.live(work, "tell.py", "--no-record", "--deep").stdout)
         self.assertEqual({k: calls()[-1].get(k) for k in ("in", "out", "guess")}, {"in": 3100, "out": 16000, "guess": None})
+
+    @unittest.skipIf(os.name == "nt", "a script with a first line stands for the command")
+    def test_a_call_that_the_provider_refuses_costs_nothing_and_waits(self):
+        limit = "You’ve hit your usage limit. Try again at 8:00 AM."
+        rows = {"codex": [{"type": "turn.started"}, {"type": "error", "message": limit}, {"type": "turn.failed", "error": {"message": limit}}],
+                "claude": [{"type": "result", "is_error": True, "result": limit, "usage": {"input_tokens": 0, "output_tokens": 0}, "total_cost_usd": 0}]}
+        source, path = {"codex": f"codex:{self.codex()}", "claude": "claude:" + str(self.claude())}, self.env["PATH"]
+        for name in rows:
+            fake, log = self.base / f"bin-{name}" / name, self.base / f"{name}.log"
+            fake.parent.mkdir()
+            fake.write_text(f"#!{sys.executable}\nimport sys\nif {{'-o', '--output-format'}} & set(sys.argv):\n    open({str(log)!r}, 'a').write('x')\n"
+                            "    sys.stderr.write('WARNING: this thread is configured to ask a human for approval.')\n"
+                            f"    print({chr(10).join(json.dumps(r) for r in rows[name])!r})\n    sys.exit(1)\n", encoding="utf-8")
+            fake.chmod(0o755)
+            self.env["PATH"] = f"{fake.parent}:{path}"
+            work, _ = self.init(source[name], name="told-" + name)
+            asked, book = lambda: len(log.read_text()), lambda: self.load(work, "keeper/tell.json")
+            watcher = lambda: self.inside(work, "with record.alone(): print(tell.Pass().run(patient=True))").stdout
+            out = self.live(work, "tell.py", "--deep").stdout
+            self.assertRegex(out, "no model is asked before .*, because the provider refused: You.ve hit your usage limit")
+            self.assertNotIn("approval", out, "a warning that stands beside the reason is not the reason")
+            self.assertEqual((asked(), book()["calls"], book()["redraws"]), (1, [], []), "nothing was spent")
+            self.assertIn("no news worth a model", watcher())
+            self.assertEqual(asked(), 1, "the watcher does not knock every ten minutes")
+            self.assertIn("because the provider refused", self.live(work, "tell.py", "--status").stdout)
+            self.live(work, "tell.py", "--deep")
+            self.assertEqual(asked(), 2, "somebody who asks by hand is not made to wait")
+            self.inside(work, "with record.alone(): p = tell.Pass(); p.book['wait']['until'] = '2026-01-01T00:00:00+00:00'; p.save()")
+            self.assertIn("the provider refused", watcher())
+            self.assertEqual(asked(), 3, "an hour later it asks again")
+            self.model(work, {"beats": [], "show": {"yes": False}}, {})
+            self.config(work, tell={**self.load(work, "keeper/config.json")["tell"], "teller": {"codex": "sol", "claude": "sonnet"}[name]})
+            self.assertIn("0 beats", self.live(work, "tell.py", "--deep").stdout)
+            self.assertEqual(([c["what"] for c in book()["calls"]], book()["redraws"], asked()), (["scout"], [], 4), "a refused redraw is not one of the day's")
 
     def test_the_last_telling_is_tried_again_but_not_for_ever(self):
         path = self.claude()

@@ -9,7 +9,7 @@ import os
 import time
 from pathlib import Path
 
-from . import Batch, clean, met, owner_text, shared, short, slug
+from . import Batch, cause, clean, met, owner_text, shared, short, slug
 
 WANTED = (b'{"parentUuid"', b'{"type":"custom-title"', b'{"type":"summary"')
 SETTLED = 90  # seconds without a new line: a message at the end is then the end of the turn, not a remark before the next tool call
@@ -90,7 +90,13 @@ def _file(batch, path, me, lead, name=None, model=None, finished=None):
             batch.run.setdefault("start", me["start"])
         content = m.get("content")
         parts = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
-        if r["type"] == "assistant":
+        if r["type"] == "assistant" and r.get("isApiErrorMessage"):  # the harness gave up and says why; these are not the agent's words
+            why = cause(r.get("error"), _text(content))
+            me["broke"] = True
+            batch.lane(lane, why=why)
+            batch.add(t, lane, "note", text=f"error: {why}")
+        elif r["type"] == "assistant":
+            me["broke"] = False
             met(me, m.get("model"))
             for b in parts:
                 if b.get("type") == "text" and (b.get("text") or "").strip():
@@ -125,13 +131,14 @@ def _file(batch, path, me, lead, name=None, model=None, finished=None):
     me["last"] = last
     if len(calls) > 200:
         me["calls"] = dict(list(calls.items())[-200:])
-    done = bool(last) and time.time() - path.stat().st_mtime > SETTLED if finished is None else bool(finished)
+    broke = bool(me.get("broke"))
+    done = broke or (bool(last) and time.time() - path.stat().st_mtime > SETTLED if finished is None else bool(finished))
     if done and last and last["t"] != me.get("told"):
         me["told"] = last["t"]
-        batch.add(last["t"], lane, "final", text=last["text"], ok=True)
+        batch.add(last["t"], lane, "final", text=last["text"], ok=not broke)
     batch.lane(lane, name=name or batch.run.get("title") or path.stem, model=model or me.get("model"), models=me.get("models") if lead else None, lead=lead or None,
                parent=None if lead else "lead", start=me.get("start"), end=me.get("end") if done else None,
-               state="done" if done else "running")
+               state="failed" if broke else "done" if done else "running")
 
 
 def _call(batch, lane, t, cwd, b, calls):

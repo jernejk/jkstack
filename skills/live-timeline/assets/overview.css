@@ -5,7 +5,7 @@
 .ov h1,.ov h2,.ov h3{font-family:var(--serif);letter-spacing:-.012em;text-wrap:balance}
 .ov p{text-wrap:pretty}
 .ov-eye{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:12px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:var(--tx3)}
-.ov-eye b{color:var(--live);font-weight:700} .ov-eye.done b{color:var(--accent)}
+.ov-eye b{color:var(--live);font-weight:700} .ov-eye.done b{color:var(--accent)} .ov-eye.done b.bad{color:var(--k-fail)}
 .ov-tag{display:inline-block;font:650 11px/18px var(--sans);letter-spacing:.02em;padding:0 7px;border-radius:9px;background:var(--accent-bg);color:var(--accent);text-transform:none;white-space:nowrap}
 .ov-hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);grid-template-areas:"head media" "rest media";grid-template-rows:auto 1fr;gap:0 40px;align-items:start}
 .ov-hero.solo{grid-template-columns:minmax(0,1fr);grid-template-areas:"head" "rest"}
@@ -174,7 +174,7 @@ button.ov-frame{cursor:zoom-in}
 .ov-lanes{margin-top:18px;display:grid;grid-template-columns:minmax(150px,250px) minmax(0,1fr);gap:0 18px;position:relative}
 .ov-ln{display:contents} .ov-ln .nm{padding:7px 0;border-top:1px solid var(--line);min-width:0;font-size:14px;line-height:1.35} .ov-ln .nm b{font-weight:620} .ov-ln .nm small{display:block;color:var(--tx3);font-size:12px} .ov-ln .st{position:relative;border-top:1px solid var(--line);min-height:34px}
 .ov-ln .st i{position:absolute;top:8px;bottom:8px;border-radius:2px;background:var(--accent)} .ov-ln.run .st i{background:var(--live)} .ov-ln.failed .st i{background:var(--k-fail)}
-.ov-ln p{grid-column:1/-1;position:relative;z-index:1;background:var(--bg);font-size:13.5px;color:var(--tx2);margin:0 0 9px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ov-ln p{grid-column:1/-1;position:relative;z-index:1;background:var(--bg);font-size:13.5px;color:var(--tx2);margin:0 0 9px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden} .ov-ln p.bad{color:var(--k-fail)}
 .ov-you{position:absolute;top:0;bottom:0;width:1.5px;background:color-mix(in srgb,var(--k-nudge) 60%,transparent);pointer-events:none} .ov-you::before{content:"";position:absolute;left:50%;top:-5px;width:9px;height:9px;margin-left:-4.5px;background:var(--k-nudge);transform:rotate(45deg)}
 .ov-over{position:absolute;pointer-events:none;overflow:visible} .ov-axis{grid-column:2;position:relative;height:24px;border-top:1px solid var(--line2);font-size:12px;color:var(--tx3)} .ov-axis span{position:absolute;top:5px;transform:translateX(-50%);white-space:nowrap} .ov-axis span:first-child{transform:none} .ov-axis span:last-child{transform:translateX(-100%)}
 .ov-key{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:10px;font-size:13px;color:var(--tx2)} .ov-key i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:6px;vertical-align:-1px;background:var(--c)} .ov-key i.dm{transform:rotate(45deg) scale(.8)}

@@ -550,8 +550,9 @@ def recorded(now):
     t = lambda m: stamp(now - timedelta(minutes=m))
     return {"v": 1, "asOf": t(0), "run": {"title": "Warmer", "start": t(300), "last": t(1), "state": "running", "prs": [{"number": 7, "url": "https://example.com/7", "title": "Warm", "state": "open"}]},
             "lanes": [{"id": "lead", "name": "Lead", "short": "Lead", "model": "opus", "lead": True, "state": "running", "start": t(300), "now": {"t": t(1), "text": "Reads"}, "tools": 90, "commits": 3, "edits": 20},
-                      {"id": "light", "name": "Light", "short": "Light", "model": "sol", "state": "done", "start": t(200), "end": t(20), "now": {"t": t(20), "text": "Done"}, "tools": 40, "commits": 2, "edits": 9}],
-            "beat": {"from": int((now - timedelta(minutes=300)).timestamp()), "step": 600, "lanes": {"lead": [1, 4, 2], "light": [0, 3, 1]}},
+                      {"id": "light", "name": "Light", "short": "Light", "model": "sol", "state": "done", "start": t(200), "end": t(20), "now": {"t": t(20), "text": "Done"}, "tools": 40, "commits": 2, "edits": 9},
+                      {"id": "frame", "name": "Frame", "short": "Frame", "model": "sol", "state": "failed", "why": "usage limit", "start": t(90), "end": t(30), "now": {"t": t(30), "text": "Halfway"}, "tools": 12}],
+            "beat": {"from": int((now - timedelta(minutes=300)).timestamp()), "step": 600, "lanes": {"lead": [1, 4, 2], "light": [0, 3, 1], "frame": [0, 0, 1]}},
             "you": [{"id": "y1", "t": t(120), "text": "Make it warmer", "after": {"lanes": 1, "commits": 2, "files": 3}}, {"id": "y2", "t": t(40), "text": "And quieter", "after": {"lanes": 1, "commits": 1, "files": 2}}], "asks": [], "plan": {"done": 2, "of": 5}, "ships": [{"t": t(30), "lane": "light", "kind": "commit", "text": "Warm light", "sha": "abc1234"}],
             "checks": [{"t": t(25), "lane": "light", "pass": 9, "fail": 1}], "counts": {"commits": 5, "edits": 29, "tools": 130, "image": 3, "video": 1, "audio": 1}, "pace": {"phase": "building", "low": 90, "high": 180, "basis": ["one lane working"]}, "left": {"outside": 4, "big": 2}}
 
@@ -672,13 +673,31 @@ def hostile_page(browser, work):
     look()
     order = page.evaluate("[...document.querySelectorAll('#ov-made .ov-made img')].map(i => i.src.match(/a00\\d/)[0])")
     assert order == ["a002", "a001", "a003"], order
+    # A helper that broke off did not finish, and a lead that broke off brought no result.
+    earlier, reads = {**front, "asOf": stamp(now - timedelta(minutes=60))}, lambda what: " ".join(page.locator(what).first.inner_text().split())
+    broke = {**whole["pulse"]["lanes"][2], "id": "again", "why": "rate limit"}
+    for more, says in (([], "1 helper stopped: usage limit · 1 helper finished"), ([broke], "2 helpers stopped with an error · 1 helper finished")):
+        served["front"], served["pulse"] = earlier, {**whole["pulse"], "lanes": [*whole["pulse"]["lanes"], *more]}
+        look()
+        assert says in reads(".ov-since"), (says, reads(".ov-since"))
+    assert reads(".ov-ln.failed > p") == "Stopped: usage limit" and "stopped with an error" in reads("#ov-lanes .ov-key"), reads("#ov-lanes")
+    ended = {**whole["pulse"]["run"], "state": "done", "end": stamp(now)}
+    for run, pill, eye in (({**ended, "stopped": "usage limit"}, "Stopped usage limit", "Stopped: usage limit"), (ended, "Finished", "The result")):
+        served["front"], served["pulse"] = front, {**whole["pulse"], "run": run}
+        look()
+        assert reads("#feedText").startswith(pill) and reads(".ov-eye b").lower() == eye.lower(), (reads("#feedText"), reads(".ov-eye"))
+    # Nothing in the two words of a reason runs, either: they are read only once a run is over.
+    served["pulse"] = {**whole["pulse"], "run": {**ended, "stopped": ATTACK}}
+    look()
+    assert page.evaluate("[window.attack, document.querySelectorAll('img[src=\"x\"], svg[onload]').length]") == [None, 0] and "onerror" in reads(".ov-eye b").lower(), reads(".ov-eye")
+    served["pulse"] = whole["pulse"]
     # A run of which nothing could be backed up still says what was left alone.
     served["media"] = {"v": 1, "backedUp": 0, "items": []}
     look()
     says = page.locator("#ov-made").inner_text()
     assert "6 files not backed up: 4 outside its folders, 2 over the size limits" in says, says
     context.close()
-    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), an outlook that has run out gives way, and files left alone are counted without a picture")
+    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), an outlook that has run out gives way, what broke off is not called finished, and files left alone are counted without a picture")
 
 
 def main():

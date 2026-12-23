@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import Batch, clean, met, owner_text, slug
+from . import Batch, cause, clean, met, owner_text, slug
 
 
 def homes():
@@ -93,9 +93,13 @@ def _file(batch, path, me, lead, name):
                 if me["cwd"] and me["cwd"] not in batch.folders:
                     batch.folders.append(me["cwd"])
             elif p.get("type") == "task_started":
-                me["busy"] = True
+                me.update(busy=True, broke=False)
             elif p.get("type") in ("task_complete", "turn_aborted"):
-                me["busy"] = False
+                me.update(busy=False, broke=bool(p.get("error")))
+                if p.get("error"):
+                    why = cause(*p["error"].values()) if isinstance(p["error"], dict) else cause(p["error"])
+                    batch.lane(lane, why=why)
+                    batch.add(t, lane, "note", text=f"error: {why}")
                 if p.get("last_agent_message"):
                     batch.add(t, lane, "final", text=p["last_agent_message"], ok=p["type"] == "task_complete")
                 elif p["type"] == "turn_aborted":
@@ -105,7 +109,7 @@ def _file(batch, path, me, lead, name):
     if lead:
         batch.run["start"] = me.get("start")
     batch.lane(lane, name=name or "Codex", model=me.get("model"), models=me.get("models") if lead else None, lead=lead or None, parent=None if lead else "lead",
-               start=me.get("start"), end=None if me.get("busy") else me.get("end"), state="running" if me.get("busy") else "done")
+               start=me.get("start"), end=None if me.get("busy") else me.get("end"), state="running" if me.get("busy") else "failed" if me.get("broke") else "done")
 
 
 def _item(batch, lane, lead, t, cwd, item):

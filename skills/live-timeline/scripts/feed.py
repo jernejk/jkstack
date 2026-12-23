@@ -109,7 +109,7 @@ def build(s, data, hide=lambda v: v):
         if not busy and f"end:{lid}" not in known:
             failed, judge = lane["state"] == "failed", re.match(r"(re-?)?(review|check|audit|verify)", name, re.I)
             add(f"end:{lid}", time=lane.get("end") or last.get("t"), lane=lid, kind="fail" if failed else "review" if judge else "success", importance=2, causedBy=[begin],
-                title=line(f"{name.rstrip('…')} {'failed' if failed else 'finished'}"), summary=short(last.get("text")) or "It finished without a report.", raw=["summary"])
+                title=line(f"{name.rstrip('…')} {('stopped: ' + lane['why'] if lane.get('why') else 'failed') if failed else 'finished'}"), summary=short(last.get("text")) or "It finished without a report.", raw=["summary"])
     for y in s["owner"]:
         if y["id"] not in known and owner:
             add(y["id"], time=y["t"], lane=owner, kind="nudge", importance=2, title=line(y["text"]), summary=short(y["text"]) or "A message without words.",
@@ -145,7 +145,8 @@ def update(s, state, hide=lambda v: v):
     if bool(run.get("done")) != (state == "done"):
         change["done"] = state == "done"
     busy = sum(1 for x in s["lanes"].values() if x.get("state") == "running" and not x.get("lead"))
-    status = ("done", "Finished") if state == "done" else ("good", f"{busy} helper{'s' if busy != 1 else ''} working" if busy else "Working")
+    lead = next((x for x in s["lanes"].values() if x.get("lead")), {})
+    status = ("bad", f"Stopped: {lead.get('why') or 'an error'}") if state == "done" and lead.get("state") == "failed" else ("done", "Finished") if state == "done" else ("good", f"{busy} helper{'s' if busy != 1 else ''} working" if busy else "Working")
     if status[1] != head.get("text") and (state == "done" or head.get("text") in ("Starting", "Finished", s["feed"].get("status"), None)):
         out["headline"] = {"status": {"tone": status[0], "text": status[1], **({"note": s["feed"]["note"]} if s["feed"].get("note") else {})}}
         s["feed"]["status"] = status[1]

@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import Batch, clean, iso, met, owner_text, shared, short, slug
+from . import Batch, cause, clean, iso, met, owner_text, shared, short, slug
 
 T = "orchestration_v2_projection_"
 BUSY = ("running", "starting", "queued", "preparing", "waiting", "pending")
@@ -175,6 +175,9 @@ def _item(batch, lane, lead, row, p):
     elif kind == "compaction":
         batch.add(t, lane, "note", text="context compacted")
     elif kind == "error" and row["status"] == "failed":
-        batch.add(t, lane, "note", text="error: " + str((p.get("failure") or {}).get("class") or p.get("title") or "stopped"))
+        failure = p.get("failure") or {}
+        why = cause(failure.get("class"), failure.get("message"), p.get("title"))
+        batch.lane(lane, why=why)
+        batch.add(t, lane, "note", text=f"error: {why}")
     elif kind == "run_interrupt_request":
         batch.add(t, lane, "note", text="interrupted")

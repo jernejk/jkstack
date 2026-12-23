@@ -11,9 +11,9 @@ Item keys: t (ISO 8601 with offset), lane, kind, and per kind
   tool    tool, input, out, ok, cwd    a tool call; out only for shell commands
   ask     text, open                   a question or approval that waits on the owner
   plan    steps [{text, state}]        the agent's own to-do list
-  note    text                         compaction, interruption, usage limit
+  note    text                         compaction, interruption, "error: usage limit"
 
-Batch.lanes have a name, a state, times and the model; the lead's lane also has "models", all that ever wrote in it. Batch.folders are the folders the harness itself names: where a session works, where it keeps attachments. record.py takes files only from
+Batch.lanes have a name, a state (running, done or failed), times and the model; a failed one has "why", in the words of cause(); the lead's lane also has "models", all that ever wrote in it. Batch.folders are the folders the harness itself names: where a session works, where it keeps attachments. record.py takes files only from
 those and from folders the run writes in. opts["hide"] takes denied words out of a name before a lane is called after it.
 """
 import importlib
@@ -48,6 +48,18 @@ def met(me, model):
         me["model"] = model
         if model not in me.setdefault("models", []):
             me["models"].append(model)
+
+
+CAUSES = (("usage limit", r"usage.?limit|hit your (\w+ )?limit|limit reached|quota|credit balance|spend\w* limit"), ("rate limit", r"rate.?limit|too many requests|\b429\b"),
+          ("not signed in", r"\bauthenti\w+|unauthori[sz]ed|\bsign(ed)? in\b|\blog(ged)? ?in\b|api key|\b401\b"), ("context full", r"context.?(window|length)|too long"),
+          ("provider overloaded", r"at capacity|overloaded|\b(500|502|503|504|529)\b"),
+          ("connection lost", r"transport.?error|connect(ion|ed)?\b|network|ENOTFOUND|ECONN|error sending request|could not resolve|reach the api|stream\b.*closed"))
+
+
+def cause(*said):
+    """Why a turn broke off, in two words of our own: the provider's sentence can hold an address or an account."""
+    text = " ".join(str(x) for x in said if x)
+    return next((short for short, pattern in CAUSES if re.search(pattern, text, re.I)), "an error")
 
 
 def iso(value):

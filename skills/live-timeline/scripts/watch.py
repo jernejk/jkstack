@@ -86,8 +86,8 @@ def run(a):
                 line = record.once()
                 done = record.jload(record.PULSE, {}).get("run", {}).get("state") == "done"
                 p = tell.Pass() if a.tell else None
-                out = p.run(deep=done) if p and (not done or p.owed()) else []
-            if out != ["no news worth a model"]:
+                out = p.run(deep=done, patient=True) if p and (not done or p.owed()) else []
+            if out != tell.QUIET:
                 say(" | ".join([line, *out]))
         except (Exception, SystemExit) as exc:  # a pass may fail, for example while the disk is full; the next one tries again
             say(f"warn: {type(exc).__name__}: {str(exc)[:300]}")

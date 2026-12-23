@@ -37,7 +37,7 @@ Then, from the run folder:
 - **It is running:** `python3 live/watch.py start --hours 12 --tell --serve 8471`. A small detached process records every ten minutes and lets the models tell. You don't wait for it and your context stays free. Without `--tell` nothing is spent and the page still shows results, pictures, feedback, lanes and the time left.
 - **It is finished:** `python3 live/tell.py --deep`, then `python3 live/watch.py start --hours 12 --serve 8471`. That shows the page for no tokens and notices when somebody picks the run up again.
 
-Models read what the run and its helpers said, so only the lead's own provider is asked: Haiku 5.5 and Sonnet 5.6 for a Claude run, Luna 6 and Sol 6.2 for a Codex run. If its command is missing, or the lead was switched from one provider to the other, no model is asked and you are told what can be set. A day has a limit of 400,000 tokens and 16 redraws, checked before every call. Presets, limits and other commands: `python3 live/tell.py --help`. Never raise the limits in `keeper/config.json` or add a provider without the owner's word. No model command here? `live/tell.py --print scout` gives the prompt, `--apply scout FILE` takes any agent's answer.
+Models read what the run and its helpers said, so only the lead's own provider is asked: Haiku 5.5 and Sonnet 5.6 for a Claude run, Luna 6 and Sol 6.2 for a Codex run. If its command is missing, or the lead was switched from one provider to the other, no model is asked and you are told what can be set. A day has a limit of 400,000 tokens and 16 redraws, checked before every call. A call that the provider refuses, for example because the plan is used up, costs nothing; the watcher asks again an hour later and goes on recording. Presets, limits and other commands: `python3 live/tell.py --help`. Never raise the limits in `keeper/config.json` or add a provider without the owner's word. No model command here? `live/tell.py --print scout` gives the prompt, `--apply scout FILE` takes any agent's answer.
 
 ## 2. Say what kind of work it is
 
@@ -72,6 +72,7 @@ Look at the page yourself before you hand it over: desktop and phone width, ligh
 The watcher tells a finished run one last time by itself. Otherwise run `python3 live/tell.py --deep`. Then check:
 
 - Every message of the owner has an answer: what it pushed further, fixed or added, or why not.
+- Did it finish at all? A run or a helper that broke off, at a usage limit or without a connection, stands on the page as stopped, with the reason. Say what is not done.
 - The first thing on the page is the result itself: something to open, play, read or compare.
 - "It works" says who checked it and how. What nobody checked is in an `open` block.
 - Nobody needs the page any more? `python3 live/watch.py stop`. Otherwise it ends at its deadline.

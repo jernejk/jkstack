@@ -23,6 +23,7 @@
   const model = m => { const w = txt(m).replace(/^(claude|gpt|openai|anthropic)-/, '').split('-'), n = w.filter(x => /^\d/.test(x)).join('.'), a = w.filter(x => !/^\d/.test(x)).map(x => x[0] ? x[0].toUpperCase() + x.slice(1) : x).join(' '); return `${a} ${n}`.trim(); };
   const web = u => { try { const x = new URL(txt(u)); return x.protocol === 'https:' ? esc(x.href) : ''; } catch { return ''; } };
   const done = () => R.finished || (P.run && P.run.state === 'done');
+  const stopped = () => done() && P.run ? txt(P.run.stopped) : '';
   const you = () => R.owner && !/^(owner|you)$/i.test(R.owner) ? R.owner : 'you';
   const PLAY = '<svg viewBox="0 0 11 12" aria-hidden="true"><path d="M1 .8 10 6 1 11.2z" fill="currentColor"/></svg>';
   const NOTE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 18V5.5l10-2V16"/><circle cx="6.6" cy="18" r="2.6"/><circle cx="16.6" cy="16" r="2.6"/></svg>';
@@ -94,7 +95,7 @@
     const links = [...arr(h.links), ...(h.links ? [] : arr(P.run && P.run.prs).map(u => ({ label: 'Pull request ' + (/\d+$/.exec(txt(u.url || u)) || [''])[0], url: u.url || u })))].map(l => ({ label: txt(l && l.label), url: web(l && l.url) })).filter(l => l.label && l.url).slice(0, 5);
     const at = (over && (T(P.run && P.run.end) || T(P.run && P.run.last) || R.end)) || T(F.asOf) || T(P.asOf) || R.updated || R.end;
     return `<section class="ov-hero ${m ? '' : 'solo'}" id="ov-top">
-<div class="ov-head"><p class="ov-eye ${over ? 'done' : ''}"><b>${over ? 'The result' : 'So far'}</b><span class="num">${fmt.date(at)} ${fmt.time(at)}</span>${h.headline || st.text !== 'Starting' ? `<span>${esc(clip(R.run.title, 60))}</span>` : ''}</p><h1>${rich(title)}</h1></div>
+<div class="ov-head"><p class="ov-eye ${over ? 'done' : ''}"><b${stopped() ? ' class="bad"' : ''}>${over ? stopped() ? `Stopped: ${esc(stopped())}` : 'The result' : 'So far'}</b><span class="num">${fmt.date(at)} ${fmt.time(at)}</span>${h.headline || st.text !== 'Starting' ? `<span>${esc(clip(R.run.title, 60))}</span>` : ''}</p><h1>${rich(title)}</h1></div>
 ${m ? `<figure class="ov-hm">${frame(m, true)}${cap(m)}${ids.length > 1 ? `<div class="ov-more">${ids.slice(1, 7).map(x => frame(x)).join('')}</div>` : ''}</figure>` : ''}
 <div class="ov-rest">${lede ? `<p class="ov-lede">${rich(lede)}</p>` : ''}
 ${links.length ? `<p class="ov-links">${links.map((l, i) => `<a class="btn ${i ? '' : 'pri'}" href="${l.url}" target="_blank" rel="noopener">${esc(l.label)} ${ICON.ext}</a>`).join('')}</p>` : ''}
@@ -104,9 +105,9 @@ ${links.length ? `<p class="ov-links">${links.map((l, i) => `<a class="btn ${i ?
   function newer() {
     const at = T(F.asOf);
     if (!at || done() && T(P.run && P.run.last) - at < 36e5 || !P.lanes) return '';
-    const after = v => T(v) > at + 6e4, l = P.lanes.filter(x => x.end && after(x.end) && !x.lead).length, c = arr(P.ships).filter(s => s.kind === 'commit' && after(s.t)).length;
+    const after = v => T(v) > at + 6e4, ends = P.lanes.filter(x => x.end && after(x.end) && !x.lead), broke = ends.filter(x => x.state === 'failed'), why = [...new Set(broke.map(x => txt(x.why)))], l = ends.length - broke.length, c = arr(P.ships).filter(s => s.kind === 'commit' && after(s.t)).length;
     const m = M.filter(x => after(x.t)).length, y = arr(P.you).filter(x => after(x.t)).length;
-    const bits = [y && plural(y, 'message') + ' from you', l && plural(l, 'helper') + ' finished', c && plural(c, 'commit'), m && plural(m, 'new picture')].filter(Boolean);
+    const bits = [y && plural(y, 'message') + ' from you', broke.length && plural(broke.length, 'helper') + ' stopped' + (why.length === 1 && why[0] ? `: ${esc(why[0])}` : ' with an error'), l && plural(l, 'helper') + ' finished', c && plural(c, 'commit'), m && plural(m, 'new picture')].filter(Boolean);
     return bits.length ? `<p class="ov-since"><b>Since this was written at ${fmt.time(at)}</b><span>${bits.join(' · ')}</span></p>` : '';
   }
 
@@ -341,10 +342,10 @@ ${K.length > 2 ? `<div class="ov-fl" role="group" aria-label="Show">${K.map(([k,
     const hours = (end - from) / 36e5, gap = [1, 2, 3, 6, 12, 24, 48].find(g => hours / g <= 7) || 72, ax = [];
     if (hours < 1.6) ax.push(from, (from + end) / 2, end); else for (let t = Math.ceil(from / 36e5) * 36e5; t <= end; t += gap * 36e5) ax.push(t);
     return `<section class="ov-s wide" id="ov-lanes">${head({ title: done() ? 'Who worked when' : 'Who is working on what' })}
-<p class="ov-key"><span><i style="--c:var(--live)"></i>working now</span><span><i style="--c:var(--accent)"></i>finished</span>${marks ? '<span><i class="dm" style="--c:var(--k-nudge)"></i>a message from you</span>' : ''}<span class="dim">stronger colour means more happened</span></p>
+<p class="ov-key"><span><i style="--c:var(--live)"></i>working now</span><span><i style="--c:var(--accent)"></i>finished</span>${ls.some(l => l.state === 'failed') ? '<span><i style="--c:var(--k-fail)"></i>stopped with an error</span>' : ''}${marks ? '<span><i class="dm" style="--c:var(--k-nudge)"></i>a message from you</span>' : ''}<span class="dim">stronger colour means more happened</span></p>
 <div class="ov-lanes">${ls.map(l => { const b = beat.lanes[l.id] || [], cls = l.state === 'running' ? 'run' : l.state === 'failed' ? 'failed' : '', now = l.now ? gist(l.now.text, 190) : '';
       return `<div class="ov-ln ${cls}"><div class="nm"><b>${esc(l.short || l.name || l.id)}</b><small class="num">${[l.model ? esc(model(l.model)) : '', l.start ? (l.state === 'running' && !done() ? LT.since(T(l.start)) : mins(((T(l.end) || T(P.run.last)) - T(l.start)) / 6e4)) : '', l.commits ? plural(l.commits, 'commit') : ''].filter(Boolean).join(' · ')}</small></div>
-<div class="st" title="${esc(l.name || '')}">${b.map((v, i) => v ? `<i style="left:${(i / n * 100).toFixed(2)}%;width:max(2px,${(100 / n).toFixed(2)}%);opacity:${(.28 + .72 * Math.sqrt(v / mx)).toFixed(2)}"></i>` : '').join('')}</div>${cls === 'run' && now ? `<p>${esc(now)}</p>` : ''}</div>`; }).join('')}
+<div class="st" title="${esc(l.name || '')}">${b.map((v, i) => v ? `<i style="left:${(i / n * 100).toFixed(2)}%;width:max(2px,${(100 / n).toFixed(2)}%);opacity:${(.28 + .72 * Math.sqrt(v / mx)).toFixed(2)}"></i>` : '').join('')}</div>${cls === 'run' && now ? `<p>${esc(now)}</p>` : cls === 'failed' ? `<p class="bad">Stopped: ${esc(txt(l.why) || 'an error')}</p>` : ''}</div>`; }).join('')}
 <div class="ov-axis num">${ax.map(t => `<span style="left:${X(t)}%">${hours > 30 ? fmt.dayTime(t) : fmt.time(t)}</span>`).join('')}</div><div class="ov-lines"></div></div></section>`.replace('<div class="ov-lines"></div>', marks ? `<div class="ov-over" data-over>${marks}</div>` : '');
   }
   function chapters() {
