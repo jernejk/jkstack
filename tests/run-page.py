@@ -155,6 +155,23 @@ class RunPage(unittest.TestCase):
         """Lines that run among the run folder's own scripts, for what cannot be reached from outside."""
         return run(sys.executable, "-c", f"import os, sys\nsys.path.insert(0, {str(work / 'live')!r})\nimport record, tell\n{code}", env=self.env, ok=ok)
 
+    def pass_(self, work, *lines):
+        """One pass in which a run may not take files from temporary folders, where these tests live."""
+        return self.inside(work, "\n".join(["record.TEMP = []", *lines, "with record.alone(): print(record.once(whole=True))"])).stdout
+
+    def calls(self, minute, name, given, bad=False, result="ok"):
+        """A tool call of a Claude Code session and its result."""
+        call = f"c{minute}"
+        return [(minute, "assistant", [{"type": "tool_use", "id": call, "name": name, "input": given}]),
+                (minute + .5, "user", [{"type": "tool_result", "tool_use_id": call, "content": result, "is_error": bad}])]
+
+    def says(self, minute, text):
+        return (minute, "assistant", [{"type": "text", "text": text}])
+
+    def on_page(self, work):
+        return {Path(i["src"]).name for i in self.load(work, "vault/manifest.json")["items"]
+                if i["id"] in {x["id"] for x in self.load(work, "media.json")["items"]}}
+
     def goes_on(self, path, *rows):
         """More of a Claude Code session: (minute, who, text or blocks)."""
         with path.open("a", encoding="utf-8") as f:
@@ -258,11 +275,12 @@ class RunPage(unittest.TestCase):
                      (50, "assistant", [{"type": "text", "text": f"![Statement]({away}) ![Again](linked.png) ![Key](private/key.png) ![Fake](fake.png) ![Chart]({self.base}/made/chart.png)"}]),
                      (51, "assistant", [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": f"git commit -q -F {self.base}/elsewhere/message.txt"}}]),
                      (52, "user", [{"type": "tool_result", "tool_use_id": "c1", "content": ""}]),
-                     (53, "assistant", [{"type": "tool_use", "id": "w1", "name": "Write", "input": {"file_path": f"{self.base}/made/notes.md", "content": "x"}}]),
-                     (54, "user", [{"type": "tool_result", "tool_use_id": "w1", "content": "ok"}]))
-        said = self.inside(work, "record.TEMP = []\nwith record.alone(): print(record.once(whole=True))").stdout  # these tests live in a temporary folder, where a run may take files
+                     *self.calls(53, "Write", {"file_path": f"{self.base}/made/notes.md", "content": "x"}),
+                     *self.calls(55, "Write", {"file_path": f"{self.base}/elsewhere/notes.md", "content": "x"}, bad=True, result="The owner said no."))
+        (self.base / "elsewhere/.git").mkdir()
+        said = self.pass_(work)
         names = lambda: sorted(Path(i["src"]).name for i in self.load(work, "vault/manifest.json")["items"])
-        self.assertEqual(names(), ["chart.png", "home-after.png", "home-before.png"], "the chart: the run wrote a file next to it later")
+        self.assertEqual(names(), ["chart.png", "home-after.png", "home-before.png"], "the chart: the run wrote a file next to it later. A write that was refused opens no folder")
         self.assertIn("2 files the run named are outside its folders and were left alone", said)
         self.assertEqual(self.load(work, "pulse.json")["left"], {"outside": 2})
         self.assertIn("A commit", [x["text"] for x in self.load(work, "pulse.json")["ships"]])
@@ -271,6 +289,7 @@ class RunPage(unittest.TestCase):
         self.live(work, "record.py", "--root", self.base / "elsewhere")
         self.assertIn("statement.png", names(), "the owner named the folder")
         self.assertNotIn("key.png", names(), "a folder called private stays private")
+        self.assertEqual(sum(x.get("edits", 0) for x in self.load(work, "pulse.json")["lanes"]), 1, "nor does it count as an edit")
 
     def test_a_denied_word_stays_on_this_machine(self):
         deny = self.base / "deny.txt"
@@ -282,10 +301,65 @@ class RunPage(unittest.TestCase):
         self.assertIn("•••", prompt)
         self.assertEqual(self.live(work, "validate.py").returncode, 0)
         self.live(work, "tell.py", "--print", "teller")
+
+    def test_without_its_deny_list_nothing_is_written(self):
+        deny = self.base / "deny.txt"
+        deny.write_text("faster\n")
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path), "--deny", deny)
+        self.goes_on(path, (60, "user", "Faster still"))
+        page = lambda: {x: (work / "live" / x).read_bytes() for x in ("pulse.json", "events.json")}
+        config, before = work / "live/keeper/config.json", page()
+        good = config.read_text(encoding="utf-8")
+
+        def refused(why):
+            for script, *args in (("record.py",), ("tell.py", "--no-record"), ("export.py", work / "no.html")):
+                done = self.live(work, script, *args, ok=False)
+                self.assertNotEqual(done.returncode, 0, script)
+                self.assertIn(why, done.stderr, script)
+            self.assertIn(why, self.live(work, "validate.py", ok=False).stdout)
+            self.assertIn(why, self.live(work, "front.py", input='{"hero": {"headline": "Faster"}}', ok=False).stderr)
+            self.assertEqual(page(), before)
+        config.write_text(good[:-3])
+        refused("")
+        self.assertIn("config.json cannot be read", self.live(work, "record.py", ok=False).stderr)
+        config.write_text(good)
+        deny.write_bytes(b"\xff\xfe\x00f")
+        refused("cannot be read")
         deny.unlink()
-        done = self.live(work, "record.py", ok=False)
-        self.assertNotEqual(done.returncode, 0, "without its list nobody knows what has to stay out")
-        self.assertIn("nothing recorded: the deny list", done.stderr)
+        refused("cannot be read")
+        deny.write_text("faster\n")
+        self.live(work, "record.py")
+        self.assertIn("•••", self.load(work, "pulse.json")["you"][-1]["text"])
+
+    def test_a_word_that_is_denied_later_leaves_the_page(self):
+        deny = self.base / "deny.txt"
+        deny.write_text("nothing-yet\n")
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path), "--deny", deny, "--tz", "Australia/Brisbane")
+        (work / "live/front").mkdir()
+        (work / "live/front/own.html").write_text("<p>The Home page, warm</p>")
+        self.live(work, "front.py", input=json.dumps({"hero": {"headline": "The home page is warm", "media": ["a002"], "links": [{"label": "Open", "url": "https://home-page.example/"}, {"label": "Other", "url": "https://example.org/x"}]},
+                                                      "blocks": [{"id": "own", "type": "html", "title": "Mine", "src": "live/front/own.html"}, {"id": "review-notes", "type": "open", "title": "Left", "items": [{"text": "The review of the home page"}]}]}))
+        # words that are also names of fields, kinds or parts of ids
+        deny.write_text("# later\nhome page\nreview\nbrisbane\nrun\nid\n20\n")
+        events = len(self.load(work, "events.json")["events"])
+        self.goes_on(path, (60, "user", "Run the review of the homepage again"))
+        self.assertNotIn("warn", self.live(work, "record.py").stdout)
+        feed, front, pulse = (self.load(work, x) for x in ("events.json", "front.json", "pulse.json"))
+        for name in ("events.json", "front.json", "pulse.json", "media.json", "front/own.html"):
+            text = (work / "live" / name).read_text(encoding="utf-8")
+            self.assertNotRegex(re.sub(r'"(run|id|kind|k)": ("review")?', "", text), r"(?i)home[\s_-]*page|\breview|brisbane|\brun\b", name)
+        self.assertEqual((feed["run"]["tz"], [x["id"] for x in feed["lanes"]]), ("+10:00", ["sam", "lead", "x-home"]))
+        self.assertEqual(len(feed["events"]), events + 1, "nobody is told twice")
+        self.assertEqual({e["lane"] for e in feed["events"]}, {"sam", "x-home"})
+        self.assertEqual({x["id"] for x in pulse["lanes"]}, set(pulse["beat"]["lanes"]))
+        self.assertIn("review", {e["kind"] for e in feed["events"]}, "the page's own words stay")
+        self.assertEqual(([x["url"] for x in front["hero"]["links"]], [b["id"] for b in front["blocks"]], front["hero"]["media"]), (["https://example.org/x"], ["own", "x-notes"], ["a002"]))
+        for script, *args in (("validate.py",), ("front.py", "--check"), ("export.py", work / "copy.html")):
+            self.live(work, script, *args)
+        (work / "live/front/own.html").write_text("<p>Homepage</p>")
+        self.assertIn("denied term", self.live(work, "front.py", input='{"hero": {"lede": "Warm."}}', ok=False).stdout, "a block of one's own is read, too")
 
     def test_a_pass_that_is_killed_repeats_nothing_and_loses_nothing(self):
         path = self.claude()
@@ -294,9 +368,12 @@ class RunPage(unittest.TestCase):
                                   "save = record.jsave\nrecord.jsave = lambda p, d: os._exit(9) if p == record.STATE else save(p, d)",
                                   "record.feed.update = lambda *a: os._exit(9)",
                                   "update = record.feed.update\nrecord.feed.update = lambda *a: (update(*a), os._exit(9))")):
-            self.goes_on(path, (40 + n, "user", f"Message number {n}"))
+            picture = png(self.repo / f"shots/kill-{n}.png", 30 + n * 40)
+            self.goes_on(path, (40 + n, "user", f"Message number {n}"), self.says(40.5 + n, f"Done: ![number {n}]({picture})"))
             self.assertEqual(self.inside(work, kill + "\nwith record.alone(): record.once()", ok=False).returncode, 9, kill)
             (work / "live/keeper/lock").unlink()
+            self.live(work, "export.py", work / f"copy-{n}.html", "--text")
+            self.assertNotIn("Message number", (work / f"copy-{n}.html").read_text(encoding="utf-8"), "a copy made now knows a message from the story, too")
             with (work / "live/keeper/signals.jsonl").open("a") as f:
                 f.write('{"n": 999, "t": "2026-11-20T10:')
             self.live(work, "record.py")
@@ -305,6 +382,7 @@ class RunPage(unittest.TestCase):
             want = ["Make the home", "Warm", *(f"Message number {i}" for i in range(n + 1))]
             self.assertEqual([r["x"][:16] if r["x"][0] != "Make" else r["x"][:13] for r in rows if r["k"] == "you"], [w if w != "Make the home" else rows[0]["x"][:16] for w in want], kill)
             self.assertEqual(sum(e["kind"] == "nudge" for e in story), len(want), kill)
+            self.assertIn(picture.name, self.on_page(work), kill)
 
     # --- the vault
 
@@ -326,6 +404,25 @@ class RunPage(unittest.TestCase):
         self.live(work, "record.py", "--watch", str(self.repo / "out"))
         self.live(work, "record.py")
         self.assertEqual(sum(i["src"].endswith("one.png") for i in self.load(work, "vault/manifest.json")["items"]), 1)
+        png(self.repo / "later/early.png", 60)  # older than the last file of the first folder
+        png(self.repo / "out/two.png", 100)
+        self.live(work, "record.py")
+        png(self.repo / "later/private/bill.png", 70)
+        self.live(work, "record.py", "--watch", str(self.repo / "later"))
+        names = {Path(i["src"]).name for i in self.load(work, "vault/manifest.json")["items"]}
+        self.assertLessEqual({"two.png", "early.png"}, names, "each folder is read from the start of the run")
+        self.assertNotIn("bill.png", names, "a folder called private stays private")
+
+    def test_a_picture_that_was_read_first_and_shown_later_reaches_the_page(self):
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        film = png(self.repo / "film.png", 170)
+        self.goes_on(path, *self.calls(50, "Read", {"file_path": str(film)}))
+        self.live(work, "record.py")
+        self.assertNotIn("film.png", self.on_page(work))
+        self.goes_on(path, self.says(55, f"![The new film]({film})"))
+        self.live(work, "record.py")
+        self.assertIn("film.png", self.on_page(work))
 
     def test_a_full_folder_takes_a_few_passes_and_skips_nothing(self):
         work, _ = self.init("claude:" + str(self.claude()))
@@ -386,8 +483,27 @@ class RunPage(unittest.TestCase):
         self.live(work, "front.py", input=json.dumps({"outlook": {"low": None, "high": None}, "remove": ["left"]}))
         self.assertEqual(self.live(work, "front.py", "--check").returncode, 0)
         self.assertEqual([b["id"] for b in self.load(work, "front.json")["blocks"]], ["look", "calls"])
+        self.assertIn("nothing to remove for gone", self.live(work, "front.py", input=json.dumps({"blocks": [{"id": "look", "type": None}, {"id": "gone", "type": None}]})).stdout)
+        self.assertEqual([b["id"] for b in self.load(work, "front.json")["blocks"]], ["calls"], "null removes a block, as it does a key")
         self.config(work, deny={"wordsFromDirs": [], "wordsFile": "", "phrases": ["project falcon"]})
-        self.assertIn("denied term", self.live(work, "front.py", input=json.dumps({"hero": {"lede": "Project Falcon ships."}}), ok=False).stdout)
+        falcon = json.dumps({"hero": {"lede": "Project Falcon ships."}})
+        self.assertIn("denied term", self.live(work, "front.py", input=falcon, ok=False).stdout)
+        self.live(work, "front.py", "--lenient", input=falcon)
+        self.assertEqual(self.load(work, "front.json")["hero"]["lede"], "••• ships.", "a model cannot know the word, so its answer is not thrown away")
+
+    def test_a_change_by_hand_waits_for_the_pass(self):
+        work, _ = self.init("claude:" + str(self.claude()))
+        lock = work / "live/keeper/lock"
+        lock.write_text("")
+        for args in (("front.py", "--patch", work / "patch.json"), ("vault.py", "show", "a001")):
+            (work / "patch.json").write_text('{"hero": {"headline": "Warm"}}')
+            lock.write_text("")
+            hand = subprocess.Popen([sys.executable, str(work / "live" / args[0]), *map(str, args[1:])], env=self.env, stdout=subprocess.DEVNULL)
+            time.sleep(1.5)
+            self.assertIsNone(hand.poll(), args[0])
+            lock.unlink()
+            self.assertEqual(hand.wait(20), 0, args[0])
+        self.assertFalse(lock.exists())
 
     # --- telling, with a made-up model
 
@@ -479,6 +595,23 @@ class RunPage(unittest.TestCase):
         self.config(work, tell={"scout": {"cmd": [sys.executable, "-c", "raise SystemExit(3)"]}, "teller": {"cmd": ["none"]}})
         self.assertIn("warn: RuntimeError", self.live(work, "tell.py", "--deep").stdout)
         self.assertGreater(spent(), before + 2000, "a call that failed may have cost as much as one that did not")
+        self.model(work, quiet, {}, maxTokensPerDay=spent() + 2000)
+        redraws = lambda: len(self.load(work, "keeper/tell.json")["redraws"])
+        self.inside(work, "with record.alone(): p = tell.Pass(); p.book['read'] = 10 ** 9; print(p.run(deep=True))")
+        self.assertEqual(redraws(), 1, "a redraw that was never asked for uses up none")
+
+    @unittest.skipIf(os.name == "nt", "a script with a first line stands for the command")
+    def test_a_runaway_answer_is_cut_off_and_counted(self):
+        fake = self.base / "bin/claude"
+        fake.parent.mkdir()
+        fake.write_text(f"#!{sys.executable}\nimport json, os, sys\nopen({str(self.base / 'cap')!r}, 'a').write(os.environ.get('CLAUDE_CODE_MAX_OUTPUT_TOKENS', '') + ' ')\n"
+                        "print(json.dumps({'type': 'result', 'is_error': True, 'result': 'API Error: too long', 'usage': {'input_tokens': 9000, 'output_tokens': 32000}, 'total_cost_usd': 0.1}))\n")
+        fake.chmod(0o755)
+        self.env["PATH"] = f"{fake.parent}:{self.env['PATH']}"
+        work, _ = self.init("claude:" + str(self.claude()))
+        self.assertIn("API Error: too long", self.live(work, "tell.py").stdout)
+        call = self.load(work, "keeper/tell.json")["calls"][0]
+        self.assertEqual((call["in"], call["out"], (self.base / "cap").read_text().split()), (9000, 32000, ["8000"]))
 
     def test_the_last_telling_is_tried_again_but_not_for_ever(self):
         path = self.claude()
@@ -497,6 +630,7 @@ class RunPage(unittest.TestCase):
         os.utime(path, (START.timestamp(), START.timestamp()))
         self.live(work, "record.py")
         self.assertEqual(owed(), "True", "a turn that came and went between two passes")
+        self.assertEqual(self.inside(work, "p = tell.Pass()\np.book['whole'] = p.news()\nprint(p.owed())\np.rows.append({'n': p.news() + 1, 'k': 'ship'})\nprint(p.owed())").stdout.split(), ["False", "True"], "and a release")
 
     @unittest.skipIf(os.name == "nt", "a shell script stands for the command")
     def test_only_the_leads_own_provider_is_asked(self):
@@ -510,6 +644,12 @@ class RunPage(unittest.TestCase):
         self.assertIn("Another provider would see the transcript", self.live(work, "watch.py", "start", "--tell", ok=False).stderr)
         self.assertIn("no watcher is running", self.live(work, "watch.py", "status").stdout)
         self.assertFalse((self.base / "called").exists())
+        both, _ = self.init(f"codex:{next((self.home / '.codex').rglob('*.jsonl'))}", "--source", "claude:" + str(self.claude()), name="both")
+        self.assertIn("not clear that one provider's model led this work (claude-opus-5-6, gpt-6.2-sol)", self.live(both, "tell.py").stdout)
+        self.assertFalse((self.base / "called").exists())
+        for model, family in (("claude-opus-5-6", "claude"), ("us.anthropic.claude-opus-5-6-v1", "claude"), ("sonnet", "claude"), ("codex", "codex"), ("gpt-6-luna", "codex"), ("o3-mini", "codex"),
+                              ("gpt4all-local", None), ("gpt-oss-120b", None), ("opus4all", None), ("ollama3", None), ("t3", None), ("", None)):
+            self.assertEqual(self.inside(work, f"print(tell.provider({{'led': {{'a': {model!r}}}}}))").stdout.strip(), str(family), model)
 
     def test_any_agent_can_answer_by_hand(self):
         work, _ = self.init("claude:" + str(self.claude()))
@@ -612,9 +752,24 @@ class RunPage(unittest.TestCase):
         self.config(work, deny={"wordsFromDirs": [], "wordsFile": "", "phrases": ["faster and nicer"]})
         self.assertNotEqual(self.live(work, "export.py", work / "no.html", ok=False).returncode, 0)
         self.config(work, deny={})
-        (work / "live/keeper/record.json").rename(work / "live/keeper/away.json")
-        self.assertIn("which words of the feed were copied from messages", self.live(work, "export.py", work / "no.html", ok=False).stderr)
-        self.assertFalse((work / "no.html").exists())
+        self.live(work, "record.py", "--again")
+        (work / "live/keeper/record.json").unlink()
+        self.live(work, "export.py", work / "again.html")
+        self.assertNotRegex((work / "again.html").read_text(encoding="utf-8"), SECRET + "|Make the home page faster|Which look|Two findings", "the feed itself says which words are copied")
+
+    def test_words_that_were_typed_stay_out_of_an_update_until_somebody_retells_them(self):
+        work, _ = self.init("claude:" + str(self.claude()))
+        typed = next(e for e in self.load(work, "events.json")["events"] if e["title"].startswith("Make the"))
+        self.assertEqual(typed["raw"], ["title", "summary"])
+        update = lambda: self.live(work, "brief.py", "--since", "all").stdout
+        self.assertNotRegex(update(), SECRET + "|Make the home page|Two findings|Which look")
+        self.assertIn("finished", update(), "what happened stays")
+        self.live(work, "patch.py", input=json.dumps({"edit": {typed["id"]: {"title": "Sam wants a faster page", "summary": typed["summary"]}}}))
+        self.assertEqual(next(e for e in self.load(work, "events.json")["events"] if e["id"] == typed["id"])["raw"], ["summary"], "the same words are still copied ones")
+        self.assertIn("Sam wants a faster page\n", update())
+        self.live(work, "patch.py", input=json.dumps({"edit": {typed["id"]: {"summary": "It took four seconds to load."}}}))
+        self.assertNotIn("raw", next(e for e in self.load(work, "events.json")["events"] if e["id"] == typed["id"]))
+        self.assertIn("Sam wants a faster page — It took four seconds to load.", update())
 
     def test_a_copy_follows_no_link_out_of_the_run(self):
         work, _ = self.init("claude:" + str(self.claude()))

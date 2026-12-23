@@ -1,7 +1,7 @@
 # What the Overview says: `live/front.json`
 
 The page draws everything. You choose what is worth showing and write the words. Send only what changes, as a patch:
-`python3 live/front.py --patch live/keeper/front.json`. Blocks and calls merge by `id`, `hero` and `outlook` by key, `null` removes a key.
+`python3 live/front.py --patch live/keeper/front.json`. Blocks and calls merge by `id`, `hero` and `outlook` by key, `null` removes a key, `"type": null` a block.
 Media are ids of backed-up files (`python3 live/vault.py`, for example `a012`). An unknown id or field stops the patch and says why.
 
 ## Words

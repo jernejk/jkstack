@@ -84,9 +84,11 @@ def main():
         out.append(f"Progress: {p['value']} of {p['of']} {p.get('label', '')}".rstrip())
     if (h.get("best") or {}).get("text"):
         out.append(f"Best so far: {h['best']['text']}" + (f" ({h['best']['note']})" if h["best"].get("note") else ""))
-    beats = [e for e in ev if t(e["time"]) >= since and (e["importance"] >= 2 or e in blockers) and e["kind"] != "spend"]
+    # An update is for somebody else: words that were copied as somebody typed them ("raw" names the fields) stay out.
+    say = lambda e, k: f" — {e[k]}" if e.get(k) and k not in e.get("raw", []) else ""
+    beats = [e for e in ev if t(e["time"]) >= since and "title" not in e.get("raw", []) and (e["importance"] >= 2 or e in blockers) and e["kind"] != "spend"]
     out += ["", "What happened:" if a.since == "all" else f"Since {since.strftime('%a %H:%M' if since.date() != now.date() else '%H:%M')}:"]
-    line = lambda e: f"- {hm(e)} {MARK.get(e['kind'], '·')} {e['title']} — {e['summary']}"
+    line = lambda e: f"- {hm(e)} {MARK.get(e['kind'], '·')} {e['title']}{say(e, 'summary')}"
     chapters = {c["id"]: c for c in d.get("chapters", [])}
     if a.since == "all" and any((chapters.get(e.get("chapter")) or {}).get("digest") for e in beats):
         for cid in dict.fromkeys(e.get("chapter") for e in beats):
@@ -103,7 +105,7 @@ def main():
     if running:
         out += ["", "In progress:"] + [f"- {e['title']} (since {hm(e)})" for e in running]
     if blockers:
-        out += ["", "Waiting on a decision:"] + [f"- {e['title']} — {e.get('ask') or e['summary']}{options(e)}" for e in blockers]
+        out += ["", "Waiting on a decision:"] + [f"- {e['title']}{say(e, 'ask') or say(e, 'summary')}{options(e)}" for e in blockers]
     groups = {}
     for m in sorted(d.get("metrics", []), key=lambda m: t(m["time"])):
         groups.setdefault(m["name"], []).append(m)

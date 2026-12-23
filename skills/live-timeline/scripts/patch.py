@@ -284,8 +284,13 @@ def main():
                 and "end" not in changes and "end" not in event:
             caused = [e["time"] for e in pending if eid in (e.get("causedBy") or [])]
             changes = {**changes, "end": max(caused, key=validate.when) if caused else now}
+        raw = [k for k in event.get("raw") or [] if changes.get(k, event.get(k)) == event.get(k)]  # a field written anew no longer holds copied words
         event.update(changes)
         event["updated"] = now
+        if "raw" in event and "raw" not in changes:
+            event["raw"] = raw
+            if not raw:
+                del event["raw"]
     for cid, changes in patch.get("editChapters", {}).items():
         cid, changes = ref(cid, refs), fields(changes, ("keyBeats",), refs)
         chapter = next((c for c in data.get("chapters", []) if c["id"] == cid), None)

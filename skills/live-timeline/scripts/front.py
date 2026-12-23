@@ -6,7 +6,8 @@
   python3 live/front.py --check                           # check the installed file
 
 A patch holds only what changes: {"by", "lenses", "hero", "outlook", "calls", "blocks", "captions", "remove", "order"}. hero and outlook merge key by
-key (null removes a key), calls and blocks merge by id, "remove" takes block and call ids, "order" lists block ids first to last.
+key (null removes a key), calls and blocks merge by id, "remove" takes block and call ids (so does a block sent with "type": null), "order" lists
+block ids first to last.
 Fields and block types: live/FRONT.md. Nothing is installed when a check fails; --lenient drops the bad parts and installs the rest.
 """
 import argparse
@@ -223,10 +224,17 @@ def check(front, known=None):
 
 
 def denied(front):
-    words, phrases = validate.deny_terms(validate.config())
-    body = json.dumps(front, ensure_ascii=False).lower()
-    hits = [w for w in words if re.search(rf"\b{re.escape(w)}\b", body)] + [p for p in phrases if p in body]
+    own = [HERE.parent / b["src"] for b in front.get("blocks") or [] if isinstance(b, dict) and b.get("type") == "html" and OWN.fullmatch(str(b.get("src")))]
+    hits = validate.denied([front, *(p.read_text(encoding="utf-8", errors="replace") for p in own if p.is_file())], validate.config())
     return [f"{len(hits)} denied term(s) (deny list in keeper/config.json); say it without them"] if hits else []
+
+
+def hidden(front):
+    """The Overview without denied words, nor a link that held one."""
+    out = validate.hider(validate.config())(front)
+    if (out.get("hero") or {}).get("links"):
+        out["hero"]["links"] = [x for x in out["hero"]["links"] if x.get("url")]
+    return out
 
 
 def merge(old, new):
@@ -321,14 +329,16 @@ def apply(patch, lenient=False, by=None):
         if keep(obj(merged, f"call {c.get('id') if isinstance(c, dict) else '?'}", known, CALL), "a call"):
             calls[merged["id"]] = {**merged, "updated": t}
     front["calls"] = list(calls.values())
-    blocks = {b["id"]: b for b in front.get("blocks") or []}
+    blocks, gone = {b["id"]: b for b in front.get("blocks") or []}, set(patch.get("remove") or [])
     for b in patch.get("blocks") or []:
+        if isinstance(b, dict) and "type" in b and b["type"] is None:  # null removes, as it does for a key
+            gone.add(b.get("id"))
+            continue
         old = blocks.get(b.get("id")) if isinstance(b, dict) else None
         b = fit(b, {**COMMON, **TYPES.get(b.get("type") or (old or {}).get("type"), {})}, known, notes, f"block {b.get('id')}") if lenient and isinstance(b, dict) else b
         merged = merge(old if old and old.get("type") == b.get("type", old.get("type")) else None, b) if isinstance(b, dict) else b
         if keep(check_block(merged, known), f"block {b.get('id') if isinstance(b, dict) else '?'}"):
             blocks[merged["id"]] = {**merged, "at": (old or {}).get("at") or merged.get("at") or t, "updated": t}
-    gone = set(patch.get("remove") or [])
     missing = gone - set(blocks) - set(calls)
     if missing:
         notes.append(f"nothing to remove for {', '.join(sorted(map(str, missing)))}")
@@ -347,6 +357,8 @@ def apply(patch, lenient=False, by=None):
     if isinstance(patch.get("told"), dict):
         front["told"] = patch["told"]
     front.update(v=1, asOf=patch["asOf"] if validate._ok(patch.get("asOf")) else t, **({"by": str(patch.get("by") or by)[:60]} if patch.get("by") or by else {}))
+    if lenient:  # the answer of a model that was not told which words must stay out
+        front = hidden(front)
     errors += denied(front)
     if errors:
         return errors, notes
@@ -394,7 +406,9 @@ def main():
         patch = json.loads(Path(a.patch).read_text(encoding="utf-8") if a.patch else sys.stdin.read())
     except (OSError, ValueError) as exc:
         sys.exit(f"error: no usable patch: {exc}")
-    errors, notes = apply(patch, a.lenient)
+    import record
+    with record.alone():  # the watcher may be in the middle of a pass
+        errors, notes = apply(patch, a.lenient)
     for n in notes:
         print("note:", n)
     if errors:

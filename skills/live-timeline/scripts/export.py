@@ -25,6 +25,7 @@ from pathlib import Path
 
 import serve
 import validate
+from export_visibility import unsaid
 
 LIVE = Path(__file__).resolve().parent
 FILE = re.compile(r"live/(?:media|thumbs|full|shots)/[\w.-]+")
@@ -59,23 +60,10 @@ def take(ref, folder=None):
         return f.read() if f else None
 
 
-def unsaid(event, row, raw, said, owner):
-    """The row without the words the recorder copied from a message, a report or a question: every field that still says them goes. A message
-    keeps the words the page quotes from it as its title."""
-    was = raw.get(event["id"])
-    if not was:
-        return row
-    was = was if isinstance(was, dict) else {k: event.get(k) for k in ("title", "summary", "why", "ask")}
-    row = {k: v for k, v in row.items() if k not in ("summary", "why", "ask") or v != was.get(k)}
-    if event["kind"] == "nudge" and row["title"] == was.get("title"):
-        row["title"] = said.get(event["id"]) or f"A message from {owner}"
-    return {"summary": "", **row}
-
-
-def story(source, raw=None, said=None):
+def story(source, said=None):
     """Keep only display fields. In particular, never serialize the raw feed or its keeper metadata.
-    raw: {event id: the fields the recorder copied}; said: {event id: the words the Overview quotes from that message}."""
-    run, raw, said = source["run"], raw or {}, said or {}
+    said: {event id: the words the Overview quotes from that message}."""
+    run, said = source["run"], said or {}
     validate.when(source["updated"])
     gone = {e["supersedes"] for e in source["events"] if e.get("supersedes")}
     visible = {e["id"] for e in source["events"]} - gone
@@ -98,8 +86,7 @@ def story(source, raw=None, said=None):
     for event in source["events"]:
         if event["id"] not in visible:
             continue
-        row = fields(event, "id time lane kind importance chapter title summary why ask state updated model end")
-        row = unsaid(event, row, raw, said, run.get("owner") or "the owner")
+        row = fields(unsaid(event, run.get("owner"), said.get(event["id"])), "id time lane kind importance chapter title summary why ask state updated model end")
         row["choices"] = [validate.choice_label(c) for c in event.get("choices", [])]
         row["causedBy"] = [x for x in event.get("causedBy", []) if x in visible]
         row["numbers"] = [fields(n, "label value unit of") for n in event.get("numbers", [])]
@@ -115,18 +102,14 @@ def read(name):
         return {}
 
 
-def copied(cfg, front):
-    """(raw, said) for story(). Without the note of what was copied nobody can tell a message from the story, so then there is no copy."""
-    state = read("keeper/record.json")
-    raw, feed = state.get("raw"), state.get("feed") or {}
-    if (cfg.get("record") or {}).get("feed") and not isinstance(raw, dict):
-        raise ValueError("live/keeper/record.json does not say which words of the feed were copied from messages. Run live/record.py, then try again")
-    said = {}
+def quoted(front):
+    """The words the Overview quotes from the owner's messages, by the event that tells of the message."""
+    feed, said = read("keeper/record.json").get("feed") or {}, {}
     for call in front.get("calls") or []:
         event = feed.get(str(call.get("id", "")).split(".")[0])
         if event and call.get("said"):
             said.setdefault(event, f"“{call['said']}”")
-    return raw, said
+    return said
 
 
 def overview():
@@ -208,11 +191,7 @@ def beside(extra, folder):
 def check():
     """(the config, the feed) when the feed passes every check, deny list included."""
     cfg = json.loads(validate.CONFIG.read_text(encoding="utf-8"))
-    deny = cfg.get("deny") or {}
-    if deny.get("wordsFile"):
-        Path(deny["wordsFile"]).expanduser().read_text(encoding="utf-8")
-    for directory in deny.get("wordsFromDirs", []):
-        list(Path(directory).expanduser().iterdir())
+    validate.deny_terms(cfg)  # says so when the list cannot be read
     feed = take("live/events.json")
     if feed is None:
         raise ValueError("live/events.json is not a regular file in this folder")
@@ -222,12 +201,6 @@ def check():
     if errors:
         raise ValueError(f"feed failed validation ({len(errors)} errors). Run live/validate.py locally")
     return cfg, source
-
-
-def denied(cfg, text):
-    words, phrases = validate.deny_terms(cfg)
-    body = text.lower()
-    return sum(bool(re.search(rf"\b{re.escape(w)}\b", body)) for w in words) + sum(p in body for p in phrases)
 
 
 def export(page, destination, text=False):
@@ -240,11 +213,11 @@ def export(page, destination, text=False):
     if destination.exists():
         raise ValueError(f"{destination} is there already; choose a new name")
     extra = overview()
-    out = story(source, *copied(cfg, extra.get("front") or {}))
+    out = story(source, quoted(extra.get("front") or {}))
     if text:
         extra = {k: v for k, v in extra.items() if k in ("front", "pulse")}
     if extra.get("front") or extra.get("pulse") or extra.get("media"):
-        if denied(cfg, json.dumps(extra, ensure_ascii=False)):
+        if validate.denied(extra, cfg):
             raise ValueError("the Overview or a lane name holds a denied term (deny list in keeper/config.json)")
         out["extra"] = extra
     html = (take(page.name, page.absolute().parent) or b"").decode("utf-8")

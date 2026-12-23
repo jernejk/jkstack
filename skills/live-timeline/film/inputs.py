@@ -15,7 +15,7 @@ from pathlib import Path, PureWindowsPath
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
 import validate
-from export_visibility import public, visible_events
+from export_visibility import public, unsaid, visible_events
 
 MIB = 1024 * 1024
 
@@ -76,8 +76,7 @@ def feed(root, title):
     if errors or data.get("schema") != 2 or not isinstance(data.get("run"), dict):
         raise Refused("Feed validation failed. Inspect schema 2 and the deny rules locally.")
     # The cover is the sole editorial text that did not pass through validate.check.
-    _, phrases = validate.deny_terms(cfg)
-    if any(term in title.lower() for term in phrases):
+    if validate.denied(title, cfg):
         raise Refused("The editorial title contains denied text.")
     return data
 

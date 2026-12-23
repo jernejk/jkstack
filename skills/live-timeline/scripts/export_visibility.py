@@ -1,4 +1,4 @@
-"""Shared visibility policy for the optional briefing and documentary exports."""
+"""What may leave with a copy of the feed: the shared policy of the exported page, the briefing and the documentary."""
 from bisect import bisect_right
 
 import validate
@@ -11,6 +11,16 @@ VISIBILITY_FIELDS = EXCLUDE | {"visible", "visibility"}
 def public(row):
     return (not row.get("draft") and not any(row.get(key) for key in EXCLUDE)
             and row.get("visible", True) is True and row.get("visibility", "public") == "public")
+
+
+def unsaid(event, owner, said=None):
+    """The event without the words that were copied as somebody wrote them; "raw" names the fields that hold them. A message is then called by
+    the words the page quotes from it, if there are any."""
+    raw = [k for k in event.get("raw") or [] if k in validate.RAW]
+    out = {k: v for k, v in event.items() if k != "raw" and k not in raw}
+    if "title" in raw:
+        out["title"] = said or f"A message from {owner or 'the owner'}"
+    return {"summary": "", **out}
 
 
 def visible_events(data):

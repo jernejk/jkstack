@@ -666,8 +666,13 @@ def hostile_page(browser, work):
     look()
     says = page.locator("#ov-outlook").inner_text()
     assert "One helper is left" not in says and "Suggested" not in says and "one lane working" in says and "What works." in says, says
+    # A run of which nothing could be backed up still says what was left alone.
+    served["media"] = {"v": 1, "backedUp": 0, "items": []}
+    look()
+    says = page.locator("#ov-made").inner_text()
+    assert "6 files not backed up: 4 outside its folders, 2 over the size limits" in says, says
     context.close()
-    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), and an outlook that has run out gives way")
+    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), an outlook that has run out gives way, and files left alone are counted without a picture")
 
 
 def main():

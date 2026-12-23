@@ -11,8 +11,10 @@ a better one redraws the Overview, only when the scout says it is worth it (the 
 keeper/config.json, "tell": {"scout": "haiku", "teller": "sonnet", "everyMin": 30, "redrawMin": 45, "redrawsPerDay": 16, "maxTokensPerDay": 400000}
 Presets: haiku, sonnet, opus (claude command), luna, sol, astra (codex command); {"cli", "model", "effort"} for another model of theirs;
 {"cmd": ["my-model", "--image", "{image}"]} for any command that reads a prompt on stdin and prints the answer. Without a setting only the
-lead's own provider is asked, so nobody new sees the transcript; when its command is missing, or nobody knows whose model it is, no model is
-asked at all. Every call is booked before it is made, a failed one stays booked, and no call starts that could pass a limit.
+lead's own provider is asked, so nobody new sees the transcript; when its command is missing, or it is not clear whose model led the work, no
+model is asked at all. A call is booked before it is made, at twice what answers took so far, and a failed one stays booked. When that does not
+fit into the day's limit, the call is not made. So only a runaway answer can pass the limit, and only once: Claude Code stops one at four times
+the booked length, codex and other commands do not stop it.
 The models get no tools, and what they answer goes through the same checks as everything else on the page: patch.py for beats, front.py
 for the Overview.
 """
@@ -46,7 +48,7 @@ PRESETS = {"haiku": ("claude", "claude-haiku-5-5", "low"), "sonnet": ("claude", 
            "luna": ("codex", "gpt-6-luna", "medium"), "sol": ("codex", "gpt-6.2-sol", "low"), "astra": ("codex", "gpt-6.3-astra", "medium")}
 OWN = {"claude": ("haiku", "sonnet"), "codex": ("luna", "sol")}
 LIMITS = {"everyMin": 30, "redrawMin": 45, "redrawsPerDay": 16, "maxTokensPerDay": 400000}
-ANSWER, PICTURE = {"scout": 2000, "teller": 8000}, 1600  # tokens set aside for an answer and for a contact sheet
+ANSWER, PICTURE = {"scout": 8000, "teller": 24000}, 1600  # tokens an answer and a contact sheet may take; answers so far took half of that at most
 TRIES = 3  # failed attempts at the last telling before somebody has to look
 LENSES = ("game", "interface", "feature", "bug", "performance", "architecture", "research", "ops", "media", "writing")
 BEATS = ("decision", "success", "breakthrough", "fail", "review", "update")
@@ -112,21 +114,20 @@ class Limit(Exception):
     """The next call could pass the day's limit."""
 
 
-def provider(cfg, s):
-    """Whose model leads the work: claude, codex, or None when nobody can say. The model's name decides, then the kind of transcript."""
-    model = str(next((x for x in s["lanes"].values() if x.get("lead")), {}).get("model") or "")
-    for family, names in (("claude", r"claude|opus|sonnet|haiku|fable"), ("codex", r"(?!gpt-oss)(gpt|o\d|codex)")):
-        if re.match(names, model, re.I):
-            return family
-    kinds = {x.split(":")[0] for x in (cfg.get("record") or {}).get("sources") or []}
-    return kinds.pop() if not model and len(kinds) == 1 and kinds <= {"claude", "codex"} else None
+FAMILY = {"claude": re.compile(r"claude|((\w+\.)?anthropic\.)?claude-.+|(opus|sonnet|haiku|fable)(-.+)?", re.I), "codex": re.compile(r"codex(-.+)?|gpt-\d.*|o\d+(-.+)?", re.I)}
+
+
+def provider(s):
+    """Whose models led the work: claude or codex. None when a transcript is of neither, when nobody can say, or when both led a part of it."""
+    found = {next((family for family, names in FAMILY.items() if names.fullmatch(x)), None) for x in (s.get("led") or {}).values()}
+    return found.pop() if len(found) == 1 else None
 
 
 def roles(cfg, s):
     """(scout, teller): each a dict with cli, model and effort, or cmd; None when the owner has to choose. The transcript goes to the lead's own
     provider and to nobody else, unless the config names another one."""
     t = cfg.get("tell") or {}
-    family = provider(cfg, s)
+    family = provider(s)
     out = []
     for i, name in enumerate(("scout", "teller")):
         want = t.get(name) or (OWN[family][i] if family and shutil.which(family) else None)
@@ -138,10 +139,11 @@ def roles(cfg, s):
     return out
 
 
-def nobody(cfg, s):
+def nobody(s):
     """Why no model was picked, and what to do about it."""
-    family = provider(cfg, s)
-    why = f"the work ran on {'Claude' if family == 'claude' else 'Codex'}, and there is no {family} command here" if family else "it is not known whose model led this work"
+    family = provider(s)
+    why = f"the work ran on {'Claude' if family == 'claude' else 'Codex'}, and there is no {family} command here" if family else \
+        "it is not clear that one provider's model led this work (" + ", ".join(sorted(set((s.get("led") or {}).values())) or ["no model named"]) + ")"
     return (f"{why}. Another provider would see the transcript, so that is the owner's choice: set tell.scout and tell.teller in live/keeper/config.json, "
             "or use --print and --apply")
 
@@ -158,12 +160,24 @@ def flags(tool, *names):
     return [n for n in names if n in text]
 
 
-def ask_claude(who, system, prompt, images, folder):
+class Failed(RuntimeError):
+    """No usable answer, but the call was made: use says what it took."""
+    def __init__(self, why, use):
+        super().__init__(why)
+        self.use = use
+
+
+def size(text):
+    """The tokens a text can take: one for two bytes. English takes about half as many."""
+    return len(text.encode("utf-8")) // 2
+
+
+def ask_claude(who, system, prompt, images, folder, cap):
     parts = [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.b64encode(Path(i).read_bytes()).decode()}} for i in images]
     line = json.dumps({"type": "user", "message": {"role": "user", "content": [*parts, {"type": "text", "text": prompt}]}})
     cmd = ["claude", "-p", "--model", who["model"], "--tools", "", "--system-prompt", system, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            *(["--effort", who["effort"]] if who.get("effort") else []), *flags("claude", "--safe-mode", "--strict-mcp-config", "--no-session-persistence")]
-    run = subprocess.run(cmd, input=line + "\n", capture_output=True, text=True, encoding="utf-8", cwd=folder, timeout=900, env=bare_env())
+    run = subprocess.run(cmd, input=line + "\n", capture_output=True, text=True, encoding="utf-8", cwd=folder, timeout=900, env={**bare_env(), "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(cap)})
     last = {}
     for row in reversed(run.stdout.splitlines()):
         try:
@@ -172,10 +186,10 @@ def ask_claude(who, system, prompt, images, folder):
             continue
         if last.get("type") == "result":
             break
-    if last.get("type") != "result" or last.get("is_error"):
-        raise RuntimeError(str(last.get("result") or run.stderr or run.stdout)[-400:].strip() or "claude gave no answer")
     u = last.get("usage") or {}
     use = {"in": sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")), "out": u.get("output_tokens") or 0, "usd": round(last.get("total_cost_usd") or 0, 5)}
+    if last.get("type") != "result" or last.get("is_error"):
+        raise Failed(str(last.get("result") or run.stderr or run.stdout)[-400:].strip() or "claude gave no answer", use if use["in"] else {})
     return last.get("result") or "", use
 
 
@@ -185,7 +199,7 @@ SPARE = ("apps", "browser_use", "browser_use_external", "computer_use", "goals",
          "in_app_local_automation", "mentions_v2")
 
 
-def ask_codex(who, system, prompt, images, folder):
+def ask_codex(who, system, prompt, images, folder, cap):
     known = subprocess.run(["codex", "features", "list"], capture_output=True, text=True, timeout=60, env=bare_env()).stdout.split()
     note, answer = Path(folder) / "system.md", Path(folder) / "answer.txt"
     note.write_text(system, encoding="utf-8")
@@ -208,12 +222,12 @@ def flags_of_exec(*names):
     return [n for n in names if n in text]
 
 
-def ask_command(who, system, prompt, images, folder):
+def ask_command(who, system, prompt, images, folder, cap):
     cmd = [x for part in who["cmd"] for x in ([str(i) for i in images] if part == "{image}" else [part])]
     run = subprocess.run(cmd, input=system + "\n\n" + prompt, capture_output=True, text=True, encoding="utf-8", cwd=folder, timeout=900)
     if run.returncode or not run.stdout.strip():
         raise RuntimeError((run.stderr or run.stdout)[-400:].strip() or f"{cmd[0]} gave no answer")
-    return run.stdout, {"in": (len(system) + len(prompt)) // 4, "out": len(run.stdout) // 4, "guess": True}
+    return run.stdout, {"in": size(system + prompt) + PICTURE * len(images), "out": size(run.stdout), "guess": True}
 
 
 def answer_of(text):
@@ -230,10 +244,10 @@ def answer_of(text):
     raise problem
 
 
-def ask(who, system, prompt, images):
-    """(the text a model answered, what it used)"""
+def ask(who, system, prompt, images, cap):
+    """(the text a model answered, what it used). cap: the most tokens the answer should take, where the command can be told."""
     with tempfile.TemporaryDirectory() as folder:
-        return (ask_command if who.get("cmd") else {"claude": ask_claude, "codex": ask_codex}[who["cli"]])(who, system, prompt, images, folder)
+        return (ask_command if who.get("cmd") else {"claude": ask_claude, "codex": ask_codex}[who["cli"]])(who, system, prompt, images, folder, cap)
 
 
 def name_of(who):
@@ -311,7 +325,7 @@ def take_scout(got, chunk, s, most):
     """Beats become events. A beat about something the plain feed already tells gives that event better words instead of a twin."""
     if not isinstance(got, dict):
         raise ValueError("the answer is not a JSON object")
-    known, by_n = s.setdefault("feed", {}), {r["n"]: r for r in chunk}
+    known, by_n, hide = s.setdefault("feed", {}), {r["n"]: r for r in chunk}, validate.hider(validate.config())
     lanes = {x["id"] for x in load(HERE / "events.json", {}).get("lanes", [])}
     lead = next((x["id"] for x in s["lanes"].values() if x.get("lead")), None)
     beats = [b for b in got.get("beats") or [] if isinstance(b, dict) and b.get("title") and str(b.get("n")).isdigit()][:most]
@@ -334,7 +348,8 @@ def take_scout(got, chunk, s, most):
             continue
         cause = known.get(str(b.get("from")))
         asked = next((y for y in s["owner"] if y["id"] == b.get("from")), None)
-        out["events"].append({"time": r["t"], "lane": r["lane"] if r.get("lane") in lanes else lead, **item, **({"causedBy": [cause]} if cause and asked and asked["t"] <= r["t"] else {})})
+        lane = hide({"id": r.get("lane") or lead})["id"]
+        out["events"].append({"time": r["t"], "lane": lane if lane in lanes else hide({"id": lead})["id"], **item, **({"causedBy": [cause]} if cause and asked and asked["t"] <= r["t"] else {})})
     for r in chunk:  # a raw report that nobody put into plain words is a detail
         key = key_of(r)
         if key and key.startswith("end:") and known.get(key) and key not in edited:
@@ -347,7 +362,7 @@ def take_scout(got, chunk, s, most):
     if got.get("status"):
         known["note"] = feed.gist(got["status"], 180)
         out["headline"] = {"status": {**(load(HERE / "events.json", {}).get("headline", {}).get("status") or {"tone": "good", "text": "Working"}), "note": known["note"]}}
-    out = {k: v for k, v in out.items() if v}
+    out = hide({k: v for k, v in out.items() if v})
     if out:
         feed.send(out)
         feed.rechapter()
@@ -496,7 +511,7 @@ def take_teller(got, s, rows, by, told, mode, lenses=()):
 
 class Pass:
     def __init__(self):
-        self.cfg = load(record.CONFIG, {})
+        self.cfg = validate.config()
         self.set = {**LIMITS, **(self.cfg.get("tell") or {})}
         self.book = load(STATE, {"read": 0, "calls": [], "told": [], "seen": [], "redraws": []})
         self.s, self.pulse = load(record.STATE, None), load(record.PULSE, None)
@@ -513,21 +528,28 @@ class Pass:
         since = (now() - timedelta(hours=hours)).isoformat(timespec="seconds")
         return sum(c["in"] + c["out"] for c in self.book["calls"] if c["t"] > since)
 
+    def room(self, what, system, prompt, images):
+        """What the call can take in tokens, not counting its answer. Raises Limit when that and the answer do not fit into the day."""
+        need, day = size(system + prompt) + PICTURE * len(images), self.set["maxTokensPerDay"]
+        if self.spent() + need + ANSWER[what] > day:
+            raise Limit(f"the next call could pass the day's {day:,} tokens; the page keeps recording without a model")
+        return need
+
     def ask(self, who, what, system, prompt, images):
-        """The model's JSON answer. The call is booked at its likely size before it is made, so one that hangs, fails or is killed still counts."""
-        need, cap = (len(system) + len(prompt)) // 4 + PICTURE * len(images), self.set["maxTokensPerDay"]
-        if self.spent() + need + ANSWER[what] > cap:
-            raise Limit(f"the next call could pass the day's {cap:,} tokens; the page keeps recording without a model")
-        call = {"t": now().isoformat(timespec="seconds"), "what": what, "who": name_of(who), "in": need, "out": ANSWER[what], "guess": True, "sec": 0}
+        """The model's JSON answer. The call is booked before it is made, so one that hangs, fails or is killed still counts."""
+        call = {"t": now().isoformat(timespec="seconds"), "what": what, "who": name_of(who), "in": self.room(what, system, prompt, images), "out": ANSWER[what], "guess": True, "sec": 0}
         self.book["calls"].append(call)
         record.jsave(STATE, self.book)
         with contextlib.suppress(OSError):  # a long telling still holds the lock
             os.utime(KEEPER / "lock")
         began = time.time()
         try:
-            text, use = ask(who, system, prompt, images)
+            text, use = ask(who, system, prompt, images, ANSWER[what])
             del call["guess"]
             call.update(use)
+        except Failed as exc:
+            call.update(exc.use)
+            raise
         finally:
             call["sec"] = round(time.time() - began, 1)
             record.jsave(STATE, self.book)
@@ -589,8 +611,8 @@ class Pass:
         return bool(self.book.get("due")) and self.redraws_left() > (0 if over else 1) and (over or self.ago("redrawnAt") >= self.set["redrawMin"])  # one is kept for the end
 
     def news(self):
-        """The number of the last thing that belongs in the story of a finished run: a message, or the end of a turn."""
-        return max((r["n"] for r in self.rows if r["k"] in ("you", "end")), default=0)
+        """The number of the last thing that belongs in the story of a finished run: a message, the end of a turn, or a release."""
+        return max((r["n"] for r in self.rows if r["k"] in ("you", "end", "ship")), default=0)
 
     def owed(self):
         """True when the run is over and its last telling does not know the end yet. A telling that fails is tried again, a few times."""
@@ -608,6 +630,7 @@ class Pass:
         if deep and who.get("effort") == "low":
             who["effort"] = "medium"
         system, prompt, images, seen, mode = teller_prompt(self.s, self.pulse, self.book, self.rows, deep)
+        self.room("teller", system, prompt, images)
         self.book["redrawnAt"] = now().isoformat(timespec="seconds")
         self.book["redraws"].append(self.book["redrawnAt"])  # an attempt counts, so that a failing one does not eat the day
         got = self.ask(who, "teller", system, prompt, images)
@@ -623,7 +646,7 @@ class Pass:
     def run(self, deep=False):
         out = []
         if not (self.scout and self.teller):
-            return [f"no model asked: {nobody(self.cfg, self.s)}"]
+            return [f"no model asked: {nobody(self.s)}"]
         try:
             rows = self.fresh()
             if rows and (deep or self.scout_due(rows)):
@@ -649,7 +672,7 @@ def status(p):
     calls = p.book["calls"]
     print(f"scout {name_of(p.scout)}, teller {name_of(p.teller)}; read {p.book['read']} of {p.rows[-1]['n'] if p.rows else 0} signals")
     if not (p.scout and p.teller):
-        print("  " + nobody(p.cfg, p.s))
+        print("  " + nobody(p.s))
     print(f"  last 24 hours: {p.spent():,} of {p.set['maxTokensPerDay']:,} tokens, {p.set['redrawsPerDay'] - p.redraws_left()} of {p.set['redrawsPerDay']} redraws")
     for what in ("scout", "teller"):
         own = [c for c in calls if c["what"] == what]

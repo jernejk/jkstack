@@ -320,11 +320,11 @@ ${ns.map(n => `<g class="nd ${st(n.state)}" data-st="${st(n.state)}">${n.note ? 
   /* everything made, who worked when, chapters */
   const tile = m => `<figure>${frame(m)}<figcaption>${esc(name(m))}${fresh(m.t)}</figcaption><small class="num">${[left(m), m.lane && m.lane !== 'lead' ? esc(laneName(m.lane)) : '', T(m.t) ? fmt.dayTime(T(m.t)) : ''].filter(Boolean).join(' · ')}</small></figure>`;
   function made() {
-    if (!M.length) return '';
+    const kept = +(LT.extra.media && LT.extra.media.backedUp) || 0, away = P.left || {}, out = (+away.outside || 0) + (+away.big || 0);
+    if (!M.length && !out) return '';
     const K = [['all', 'Everything'], ['video', 'Clips'], ['image', 'Pictures'], ['audio', 'Sound']].map(([k, l]) => [k, l, k === 'all' ? M.length : M.filter(m => m.kind === k).length]).filter(x => x[2]);
     if (!K.some(k => k[0] === S.kind)) S.kind = 'all';
     const list = M.filter(m => S.kind === 'all' || m.kind === S.kind).sort((a, b) => !!a.odd - !!b.odd || (done() ? (b.score || 0) - (a.score || 0) : 0) || T(b.t) - T(a.t)), cut = S.all ? list : list.slice(0, 12);
-    const kept = +(LT.extra.media && LT.extra.media.backedUp) || 0, away = P.left || {}, out = (+away.outside || 0) + (+away.big || 0);
     const says = [kept > M.length ? `${plural(M.length, 'pick')} here; ${plural(kept, 'file')} backed up` : '',
       out ? `${plural(out, 'file')} not backed up: ${[+away.outside ? `${+away.outside} outside its folders` : '', +away.big ? `${+away.big} over the size limits` : ''].filter(Boolean).join(', ')}` : ''].filter(Boolean).join(' · ');
     return `<section class="ov-s wide" id="ov-made">${head({ title: 'Everything it made' }, says ? `<span class="mut">${says}</span>` : '')}

@@ -18,7 +18,7 @@ Three ways, from private to public. Each step outward is the owner's decision.
 
 A copy never refreshes and says so. The single file holds pictures but shows only one frame of a clip; the folder plays clips and sound.
 Left out of both: the messages as the owner typed them, what the helpers said, evidence links, denied words and everything that is not on the page. What the Overview quotes of a message stays.
-Names, decisions, numbers and pictures stay in. Read all of it first. `--text` makes a copy without pictures. It refuses when it cannot tell the raw words from the story; `python3 live/record.py` once, then again.
+Names, decisions, numbers and pictures stay in. Read all of it first. `--text` makes a copy without pictures. A feed that somebody wrote by hand has no such marks: name the fields that hold somebody's own words in the event's `raw` ([schema](schema.md)), or they go along.
 
 The browser keeps the last good feed in its local storage, so the page still opens when the server is gone. After a sensitive run, clear that site's data.
 

@@ -21,58 +21,102 @@ KINDS = {"start", "update", "success", "breakthrough", "fail", "blocked", "nudge
 STATES = {"start": {"running", "done", "failed"}, "blocked": {"open", "cleared"}}
 BASE_BLOCKED = r"(^|/)private/|^/|^~|^file:|\.\./"
 GENERIC = {"the", "and", "pty", "ltd", "inc", "group", "holdings", "trust", "family", "fund", "funds", "test", "data"}
+CODES = frozenset("advice batch better causedBy chapter env k kind lenses phase pushed raw role sha side state status thread tone type v verdict view".split())  # fields of the page's own words and ids
+OURS = re.compile(r"[aceyr]\d+(\.\d+)?|\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)|live/media/a\d+-[0-9a-f]{8}[\w.-]*")  # an id, a time or a file name that the tools made
+NUMBERS = frozenset("value of from to x y".split())  # fields whose number somebody chose to show
+RAW = ("title", "summary", "why", "ask")  # fields that may hold words copied as somebody wrote them; an event's "raw" names those that do
+
+
+class Unreadable(SystemExit, ValueError):
+    """The config or the deny list cannot be read, so nobody knows what must stay out. It ends a command with the reason, unless the caller catches it."""
 
 
 def config():
+    """keeper/config.json, or nothing when there is none."""
     try:
-        return json.loads(CONFIG.read_text())
-    except (OSError, ValueError):
+        return json.loads(CONFIG.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as exc:
+        raise Unreadable(f"live/keeper/config.json cannot be read, and it says what must stay out: {exc}") from None
 
 
 def deny_terms(cfg):
+    """(words, phrases) that must stay out."""
     deny = cfg.get("deny") or {}
-    words, phrases = set(), {p.lower() for p in deny.get("phrases", [])}
-    for d in deny.get("wordsFromDirs", []):
-        try:
-            names = [p.name for p in Path(d).expanduser().iterdir() if p.is_dir()]
-        except OSError:
-            continue
-        for n in names:
-            words |= {w.lower() for w in re.findall(r"[A-Za-z]{4,}", n) if w.lower() not in GENERIC}
-    f = deny.get("wordsFile")
-    if f:
-        try:
-            for line in Path(f).expanduser().read_text().splitlines():
-                if line.strip() and not line.startswith("#"):
-                    (phrases if " " in line.strip() else words).add(line.strip().lower())
-        except OSError:
-            pass
+    words, phrases, path = set(), {p.lower() for p in deny.get("phrases", [])}, ""
+    try:
+        for path in deny.get("wordsFromDirs", []):
+            for n in [p.name for p in Path(path).expanduser().iterdir() if p.is_dir()]:
+                words |= {w.lower() for w in re.findall(r"[A-Za-z]{4,}", n) if w.lower() not in GENERIC}
+        path = deny.get("wordsFile")
+        for line in Path(path).expanduser().read_text(encoding="utf-8-sig").splitlines() if path else []:
+            if line.strip() and not line.startswith("#"):
+                (phrases if " " in line.strip() else words).add(line.strip().lower())
+    except (OSError, UnicodeError) as exc:
+        raise Unreadable(f"the deny list in live/keeper/config.json names {path}, which cannot be read ({getattr(exc, 'strerror', None) or 'not UTF-8 text'})") from None
     return words, phrases
 
 
-def hider(cfg):
-    """A function that takes the denied terms out of text, lists and objects before they reach a file the page reads or a model:
-    ••• stands for the term, and a link that holds one is dropped. The files under keeper/ keep the words; they are never served.
-    A list that cannot be read stops everything: without it nobody knows what must stay out."""
-    deny = cfg.get("deny") or {}
-    for path in filter(None, [deny.get("wordsFile"), *deny.get("wordsFromDirs", [])]):
-        if not Path(path).expanduser().exists():
-            raise ValueError(f"the deny list in keeper/config.json names {path}, which is not there")
-    words, phrases = deny_terms(cfg)
-    longest = lambda terms: sorted((t for t in terms if t.strip()), key=len, reverse=True)
-    terms = [*(rf"\b{re.escape(w)}\b" for w in longest(words)), *(r"\s+".join(map(re.escape, p.split())) for p in longest(phrases))]
-    if not terms:
-        return lambda v: v
-    rx = re.compile("|".join(terms), re.I)
+def _edge(char):
+    """Where a denied word may begin or end. Another letter makes another word of it, but a line, a digit, or a capital inside a name does not."""
+    if char.isalpha():
+        return r"(?:(?<![^\W\d_])|(?![^\W\d_])|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))"
+    return r"(?:(?<!\d)|(?!\d))" if char.isdigit() else ""
 
-    def hide(v):
-        if isinstance(v, str):
-            return "" if re.match(r"https?://\S+$", v) and rx.search(v) else rx.sub("•••", v)
+
+def deny_rx(cfg):
+    """One pattern for all denied terms, or None. The word "acme" is found in ACME, acme_portal and AcmePortal, not in "acmeist". The phrase
+    "home page" is found in home-page and "Homepages", too."""
+    words, phrases = deny_terms(cfg)
+    groups = {("", ""): [r"(?:[^\w•]|_)*".join(map(re.escape, t.split())) for t in sorted(phrases, key=len, reverse=True) if t.strip()]}
+    for t in sorted(words, key=len, reverse=True):
+        groups.setdefault((_edge(t[0]), _edge(t[-1])), []).append(re.escape(t))
+    parts = [f"{a}(?i:{'|'.join(x)}){z}" for (a, z), x in groups.items() if x]
+    return re.compile("|".join(parts)) if parts else None
+
+
+def denied(value, cfg):
+    """The denied terms in the text of a value: not in the names of fields, nor in what the tools wrote themselves."""
+    rx = deny_rx(cfg)
+
+    def texts(v, key=""):
+        if isinstance(v, (dict, list)):
+            for k, x in v.items() if isinstance(v, dict) else [(key, x) for x in v]:
+                yield from texts(x, k)
+        elif isinstance(v, str) and key not in CODES and not OURS.fullmatch(v) or key in NUMBERS and type(v) in (int, float):
+            yield str(v)
+    return {m[0].lower() for text in texts(value) for m in rx.finditer(text)} if rx else set()
+
+
+def hider(cfg):
+    """A function that takes the denied terms out of a text, a list or an object before it reaches a file the page reads, or a model. ••• stands
+    for the term, x in an id, and a link that holds one is dropped. The files under keeper/ keep the words; they are never served."""
+    rx = deny_rx(cfg)
+
+    def hide(v, key=""):
         if isinstance(v, dict):
-            return {hide(k): hide(x) for k, x in v.items()}
-        return [hide(x) for x in v] if isinstance(v, list) else v
-    return hide
+            return {k: hide(x, k) for k, x in v.items()}
+        if isinstance(v, list):
+            return [hide(x, key) for x in v]
+        if isinstance(v, str) and key not in CODES and not OURS.fullmatch(v):
+            if key in ("id", "lane"):
+                return rx.sub("x", v)
+            return "" if re.match(r"https?://\S+$", v) and rx.search(v) else rx.sub("•••", v)
+        return "•••" if key in NUMBERS and type(v) in (int, float) and rx.search(str(v)) else v
+    return hide if rx else lambda v, key="": v
+
+
+def zone(tz, cfg):
+    """A time zone's name, or its offset from UTC when the name holds a denied word."""
+    if not denied(tz, cfg):
+        return tz
+    try:
+        from zoneinfo import ZoneInfo
+        off = datetime.now(ZoneInfo(tz)).strftime("%z")
+    except Exception:
+        off = datetime.now().astimezone().strftime("%z")
+    return f"{off[:3]}:{off[3:5]}"
 
 
 def _ok(value):
@@ -91,7 +135,7 @@ def when(value):
 
 
 EVENT_KEYS = {"id", "time", "lane", "kind", "importance", "chapter", "title", "summary", "why", "ask", "detail", "numbers",
-              "links", "images", "causedBy", "state", "supersedes", "updated", "model", "thread", "end", "choices"}
+              "links", "images", "causedBy", "state", "supersedes", "updated", "model", "thread", "end", "choices", "raw"}
 ID_RE = re.compile(r"[A-Za-z0-9_:%.-]{1,200}")
 UNSAFE_ID = re.compile(r"\.\.|%2[ef]|%5c", re.I)
 
@@ -126,8 +170,11 @@ def choice_label(choice):
 
 
 def check(path, cfg=None):
-    cfg = config() if cfg is None else cfg
     errors, warnings = [], []
+    try:
+        cfg = config() if cfg is None else cfg
+    except Unreadable as exc:
+        return [str(exc)], warnings, None
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception as exc:
@@ -189,6 +236,8 @@ def check(path, cfg=None):
                 errors.append(f"{eid}: state is only for start (running/done/failed) or blocked (open/cleared)")
         if kind == "blocked" and not e.get("ask"):
             warnings.append(f"{eid}: blocked without 'ask' — say what the owner must do")
+        if "raw" in e and not (isinstance(e["raw"], list) and all(x in RAW for x in e["raw"])):
+            errors.append(f"{eid}: raw must be a list of the fields that hold copied words: {', '.join(RAW)}")
         if "model" in e and not (isinstance(e["model"], str) and 0 < len(e["model"]) <= 32):
             errors.append(f"{eid}: model must be text of 32 characters or fewer")
         if "thread" in e and not valid_id(e["thread"]):
@@ -296,10 +345,11 @@ def check(path, cfg=None):
         except Exception:
             errors.append(f"metric {m['name']!r}: time must be ISO 8601 with a UTC offset")
 
-    text = json.dumps(data, ensure_ascii=False).lower()
-    words, phrases = deny_terms(cfg)
-    hits = sorted(w for w in words if re.search(rf"\b{re.escape(w)}\b", text))
-    hits += sorted(p for p in phrases if p in text)
+    hits = ()
+    try:
+        hits = denied(data, cfg)
+    except Unreadable as exc:
+        errors.append(str(exc))
     if hits:
         errors.append(f"{len(hits)} denied term(s) appear in the feed (deny list in keeper/config.json); rewrite with codes or counts")
     return errors, warnings, data

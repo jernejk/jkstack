@@ -45,9 +45,7 @@ def shoot(browser, url, name, w, h, wait, click, written):
             chars, media = page.evaluate(SEEN)
             if not chars and not media:
                 raise SystemExit(f"FAIL {url}: the page is blank; nothing kept")
-            text = page.evaluate("() => document.body.innerText").lower()
-            words, phrases = validate.deny_terms(validate.config())
-            if any(re.search(rf"\b{re.escape(t)}\b", text) for t in words) or any(t in text for t in phrases):
+            if validate.denied(page.evaluate("() => document.body.innerText"), validate.config()):
                 raise SystemExit(f"FAIL {url}: the page shows a denied term; nothing kept")
         out = LIVE / kind / f"{name}.jpg"
         out.parent.mkdir(exist_ok=True)

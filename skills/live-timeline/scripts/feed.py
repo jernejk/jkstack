@@ -2,8 +2,8 @@
 releases and open questions. It keeps Live, Detail and Story useful at no cost; tell.py adds the beats that need judgement.
 
 record.py calls update() after a pass when keeper/config.json says "record": {"feed": true}. Everything goes in through patch.py, and
-state["feed"] remembers which event belongs to which lane, message or release, so nothing is told twice. state["raw"] remembers the words
-that were copied from somebody's message, so that export.py can leave them out.
+state["feed"] remembers which event belongs to which lane, message or release, so nothing is told twice. An event that quotes a message, a
+report or a question says in "raw" which of its fields do, so that a copy for somebody else can leave them out.
 """
 import json
 import re
@@ -70,32 +70,28 @@ def build(s, data, hide=lambda v: v):
     owner = next((x["id"] for x in have.values() if x.get("human")), None)
     taken = set(filter(None, known.values()))
 
-    def note(key, eid, event):
-        known[key] = eid
-        if key.startswith(("y", "end:", "ask:")):  # somebody's own words; export.py leaves out each field that nobody rewrote
-            s.setdefault("raw", {})[eid] = {k: event[k] for k in ("title", "summary", "why", "ask") if event.get(k)}
-
     def add(key, **event):
         event, loose = hide(event), key.startswith(("end:", "ship:"))  # the scout may have given these another kind
         for e in data["events"]:  # already told by a pass that was killed before it could note so
             if e["id"] not in taken and e["lane"] == event["lane"] and at(e["time"]) == at(event["time"]) and (e["kind"] == event["kind"] or loose and e["kind"] not in ("start", "nudge", "blocked")):
                 taken.add(e["id"])
-                note(key, e["id"], event)
+                known[key] = e["id"]
                 return e["id"]
         ref = f"r{len(out['events'])}"
-        keys[ref] = lambda eid: note(key, eid, event)
+        keys[ref] = lambda eid: known.update({key: eid})
+        event.update({k: event[k] or "•••" for k in ("title", "summary")}, links=[x for x in event.get("links") or [] if x["path"]])  # without a link that had to go
         out["events"].append({"ref": ref, **{k: v for k, v in event.items() if v}})
         return "@" + ref
 
     for lane in sorted(s["lanes"].values(), key=lambda x: (not x.get("lead"), x.get("start") or "")):
         lid, busy = lane["id"], lane.get("state") == "running"
-        name = lane.get("short") or lane.get("name") or lid
+        told, name = hide({"id": lid})["id"], lane.get("short") or lane.get("name") or lid
         model = str(lane.get("model") or "")[:32]
-        if lid not in have:
+        if told not in have:
             out["addLanes"].append(hide({k: v for k, v in {"id": lid, "name": name, "short": brief(name, lid), "status": "running" if busy else "done", "model": model,
                                                            "thread": lane.get("thread")}.items() if v}))
-        elif have[lid].get("status") != ("running" if busy else "done"):
-            out["lanes"][lid] = "running" if busy else "done"
+        elif have[told].get("status") != ("running" if busy else "done"):
+            out["lanes"][told] = "running" if busy else "done"
         if lane.get("lead"):
             continue
         begin, last = known.get(f"lane:{lid}"), s["now"].get(lid) or {}
@@ -110,10 +106,11 @@ def build(s, data, hide=lambda v: v):
         if not busy and f"end:{lid}" not in known:
             failed, judge = lane["state"] == "failed", re.match(r"(re-?)?(review|check|audit|verify)", name, re.I)
             add(f"end:{lid}", time=lane.get("end") or last.get("t"), lane=lid, kind="fail" if failed else "review" if judge else "success", importance=2, causedBy=[begin],
-                title=words(f"{name.rstrip('…')} {'failed' if failed else 'finished'}"), summary=gist(last.get("text")) or "It finished without a report.")
+                title=words(f"{name.rstrip('…')} {'failed' if failed else 'finished'}"), summary=gist(last.get("text")) or "It finished without a report.", raw=["summary"])
     for y in s["owner"]:
         if y["id"] not in known and owner:
-            add(y["id"], time=y["t"], lane=owner, kind="nudge", importance=2, title=words(y["text"]), summary=gist(y["text"]) or "A message without words.", why=f"Answers: {gist(y['asked'])}" if y.get("asked") else None)
+            add(y["id"], time=y["t"], lane=owner, kind="nudge", importance=2, title=words(y["text"]), summary=gist(y["text"]) or "A message without words.",
+                why=f"Answers: {gist(y['asked'])}" if y.get("asked") else None, raw=["title", "summary", *(["why"] if y.get("asked") else [])])
     for x in s["ships"]:
         key = f"ship:{x['t']}:{x['kind']}"
         if x["kind"] in ("pr", "deploy") and key not in known:
@@ -122,7 +119,7 @@ def build(s, data, hide=lambda v: v):
     asks = {f"ask:{a['t']}": a for a in s["asks"]}
     for key, a in asks.items():
         if key not in known:
-            add(key, time=a["t"], lane=a.get("lane") or "lead", kind="blocked", importance=3, state="open", title="Waits for an answer", summary=gist(a["text"]), ask=gist(a["text"], 400))
+            add(key, time=a["t"], lane=a.get("lane") or "lead", kind="blocked", importance=3, state="open", title="Waits for an answer", summary=gist(a["text"]), ask=gist(a["text"], 400), raw=["summary", "ask"])
     for key, eid in list(known.items()):
         if key.startswith("ask:") and key not in asks and eid:
             out["edit"][eid] = {"state": "cleared"}

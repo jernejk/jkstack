@@ -37,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
 import feed  # noqa: E402
+import front  # noqa: E402
 import pace  # noqa: E402
 import readers  # noqa: E402
 import validate  # noqa: E402
@@ -44,7 +45,7 @@ import vault  # noqa: E402
 
 WORK = HERE.parent
 KEEPER = HERE / "keeper"
-CONFIG, STATE, SIGNALS, PULSE = KEEPER / "config.json", KEEPER / "record.json", KEEPER / "signals.jsonl", HERE / "pulse.json"
+STATE, SIGNALS, PULSE = KEEPER / "record.json", KEEPER / "signals.jsonl", HERE / "pulse.json"
 EXT = "|".join(sorted(vault.KIND_OF, key=len, reverse=True))
 LINK = re.compile(r"!?\[([^\]\n]{0,200})\]\(<?([^)>\n]+?)>?(?:\s+\"[^\"]*\")?\)")
 BARE = re.compile(rf"(?<![\w/~.%-])((?:~|\.{{1,2}})?/?(?:[\w.@+-]+/)*[\w.@+%-]+\.(?:{EXT}))(?![\w/])", re.I)
@@ -191,9 +192,9 @@ class Recorder:
         self.cfg, self.rec, self.hide = cfg, cfg.get("record") or {}, validate.hider(cfg)
         recover()
         self.state = jload(STATE, {"n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [], "checks": [],
-                                   "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}, "raw": {}})
-        self.state.setdefault("roots", [])
-        self.state.setdefault("outside", {})
+                                   "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}})
+        for key, empty in (("roots", []), ("outside", {}), ("watched", {}), ("led", {})):
+            self.state.setdefault(key, empty)
         self.given = [str(WORK), *TEMP, *(str(Path(x).expanduser().resolve()) for x in self.rec.get("roots") or [])]
         self.vault, self.new, self.arts, self.waiting = vault.load(), [], 0, 0
         self.state.setdefault("told_art", [i["id"] for i in self.vault["items"]] if self.state["n"] else [])
@@ -284,18 +285,20 @@ class Recorder:
         s, name, given = self.state, item.get("tool") or "", item.get("input") or {}
         count = s["counts"].setdefault(lane, {"tools": 0, "edits": 0, "commits": 0, "failed": 0})
         count["tools"] += 1
-        count["failed"] += 0 if item.get("ok", True) else 1
+        if name == "shell":
+            self.shell(given.get("command") or "", item, t, lane, cwd, count)
+        if not item.get("ok"):  # refused or failed: it made nothing and showed nothing
+            count["failed"] += 1
+            return
         path = given.get("file_path") or given.get("path") or ""
         if name == "edit":
             count["edits"] += 1
-            if REPORT.search(path) and item.get("ok"):
+            if REPORT.search(path):
                 s["seen"][path] = 0  # read its links on this pass
-        elif name in ("pull_request_create", "pull_request_merge") and item.get("ok"):
+        elif name in ("pull_request_create", "pull_request_merge"):
             url = PULL.search(item.get("out") or "")
             verb = "opened" if name.endswith("create") else "merged"
             self.ship(t, lane, "pr", f"PR {verb}" + (f": {given['title']}" if given.get("title") else ""), url[0] if url else None)
-        elif name == "shell":
-            self.shell(given.get("command") or "", item, t, lane, cwd, count)
         elif path and vault.kind_of(path):
             self.art(path, "looked", t, lane, cwd)
         for ref in given.get("files") or []:
@@ -364,31 +367,49 @@ class Recorder:
                     self.art(ref, "reported", t, None, p.parent, label)
 
     def folders(self):
-        """New media in watched folders, at most maxPerPass a pass. `watched` is the point up to which every file was looked at. When there are more,
-        half of the places go to the newest, so that a result is safe at once, and half move that point on, so that none is skipped."""
-        found = {}
-        for pattern in self.rec.get("watch") or []:
-            base = Path(pattern).expanduser()
+        """New media in the watched folders, at most maxPerPass a pass. `watched` holds for each of them the point up to which every file was looked at.
+        When there are more, half of the places go to the newest, so that a result is safe at once, and half move that point on, so that none is skipped."""
+        named, start = self.rec.get("watch") or [], self.state["run"].get("start")
+        most = max(2, self.rec.get("maxPerPass", 400) // max(1, len(named)))
+        for pattern in named:
+            base, found = Path(pattern).expanduser(), {}
             base = base if base.is_absolute() else WORK / base
             fixed = Path(*itertools.takewhile(lambda part: not re.search(r"[*?\[]", part), base.parts))
-            root = fixed.parent if fixed.is_file() else fixed
+            root = (fixed.parent if fixed.is_file() else fixed).resolve()
             for p in base.rglob("*") if base.is_dir() else [base] if base == fixed else fixed.glob(str(base.relative_to(fixed))):
                 with contextlib.suppress(OSError):
                     real = p.resolve()
                     s = real.stat()
-                    if vault.kind_of(p) and stat.S_ISREG(s.st_mode) and root.resolve() in real.parents and HERE not in real.parents:
+                    if vault.kind_of(p) and stat.S_ISREG(s.st_mode) and root in real.parents and HERE not in real.parents and not validate.private_path(real, root):
                         found[str(real)] = (max(s.st_mtime, s.st_ctime), s.st_mtime)  # a copied file keeps its old mtime
-        start, done = self.state["run"].get("start"), self.state.get("watched")
-        done = tuple(done) if isinstance(done, list) else (done, "\U0010ffff") if done else (pace.at(start) if start else 0, "")
-        fresh = sorted((stamp, path, made) for path, (stamp, made) in found.items() if (stamp, path) > done)
-        most = max(2, self.rec.get("maxPerPass", 400))
-        first = fresh if len(fresh) <= most else fresh[:most // 2]
-        for _, path, made in [*first, *fresh[len(first):][-(most - most // 2):]]:
-            self.art(path, "made", readers.iso(made), None, watched=True)
-        if first:
-            self.state["watched"], self.waiting = list(first[-1][:2]), len(fresh) - len(first)
+            done = tuple(self.state["watched"].get(pattern) or (pace.at(start) if start else 0, ""))
+            fresh = sorted((stamp, path, made) for path, (stamp, made) in found.items() if (stamp, path) > done)
+            first = fresh if len(fresh) <= most else fresh[:most // 2]
+            for _, path, made in [*first, *fresh[len(first):][-(most - most // 2):]]:
+                self.art(path, "made", readers.iso(made), None, watched=True)
+            if first:
+                self.state["watched"][pattern] = list(first[-1][:2])
+                self.waiting += len(fresh) - len(first)
 
-    def lanes(self, batch):
+    def cleanse(self):
+        """A word may join the deny list when the page holds it already: take it out of the story, the Overview and its own blocks."""
+        story, page = jload(feed.FEED, {}), front.load()
+        if validate.denied(story, self.cfg):
+            clean = self.hide(story)
+            if (story.get("run") or {}).get("tz"):
+                clean["run"]["tz"] = validate.zone(story["run"]["tz"], self.cfg)
+            for e, was in zip(clean["events"], story["events"]):
+                e.update({k: e.get(k) or "•••" for k in ("title", "summary")})
+                e.update({k: [x for x, y in zip(e[k], was[k]) if all(x.get(p) == y.get(p) for p in ("path", "full"))] for k in ("links", "images") if e.get(k)})
+            jsave(feed.FEED, clean)
+        if validate.denied(page, self.cfg):
+            jsave(front.FRONT, front.hidden(page))
+        for own in (HERE / "front").glob("*.html"):
+            text = own.read_text(encoding="utf-8", errors="replace")
+            if validate.denied(text, self.cfg):
+                own.write_text(self.hide(text), encoding="utf-8")
+
+    def lanes(self, batch, spec):
         s = self.state
         for lid, lane in batch.lanes.items():
             old = s["lanes"].get(lid)
@@ -398,6 +419,8 @@ class Recorder:
                 if lane["state"] != "running" and (old or {}).get("state", "running") == "running":
                     self.sig(lane.get("end") or lane["start"], "lane", lid, "finished" if lane["state"] == "done" else "failed", bad=lane["state"] == "failed")
             s["lanes"][lid] = {**(old or {}), **lane, "end": lane.get("end")}
+            if lane.get("lead"):
+                s["led"][spec] = lane.get("model") or spec.split(":")[0]  # whose model wrote this transcript: tell.provider()
         run = {k: v for k, v in batch.run.items() if v}
         starts = [x for x in (s["run"].get("start"), run.get("start")) if x]
         s["run"].update(run)
@@ -405,6 +428,7 @@ class Recorder:
             s["run"]["start"] = min(readers.iso(x) for x in starts)
 
     def passes(self):
+        self.cleanse()
         sources = self.rec.get("sources") or []
         for spec in sources:
             try:
@@ -415,7 +439,7 @@ class Recorder:
             except Exception as exc:  # a locked or changed database must not stop the rest
                 print(f"warn: {spec.split(':')[0]}: {type(exc).__name__}: {exc}")
                 continue
-            self.lanes(batch)
+            self.lanes(batch, spec)
             for folder in batch.folders:
                 self.works_in(folder)
             start = self.state["run"].get("start")
@@ -444,15 +468,13 @@ class Recorder:
             f.flush()
             os.fsync(f.fileno())
         self.state["size"] = SIGNALS.stat().st_size
-        self.state["stale"] = bool(self.arts or self.state.get("stale") or not vault.PUBLIC.exists())
         jsave(STATE, self.state)  # the news counts as read from here on; a pass that is killed later only repeats what follows
-        if self.state["stale"]:
+        if vault.behind(self.vault) or validate.denied(vault.shown(), self.cfg):
             vault.refresh(self.vault, auto=self.rec.get("show", 24), clip_mb=self.rec.get("clipMb", 60), hide=self.hide)
         pulse = self.pulse()
         jsave(PULSE, pulse)
         if self.rec.get("feed"):
             feed.update(self.state, pulse["run"]["state"], self.hide)
-        self.state["stale"] = False
         jsave(STATE, self.state)
         return self.new
 
@@ -487,10 +509,11 @@ class Recorder:
         first = min((int(b) for bins in s["bins"].values() for b in bins), default=0)
         final = max((int(b) for bins in s["bins"].values() for b in bins), default=0)
         step = max(1, -(-(final - first + 1) // 180))
-        beat = {lid: [0] * ((final - first) // step + 1) for lid in s["bins"]}
+        beat = {}
         for lid, bins in s["bins"].items():
+            row = beat.setdefault(self.hide({"id": lid})["id"], [0] * ((final - first) // step + 1))
             for b, n in bins.items():
-                beat[lid][(int(b) - first) // step] += n
+                row[(int(b) - first) // step] += n
         kinds = {}
         for i in self.vault["items"]:
             kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
@@ -520,7 +543,7 @@ NAMES = {"you": "OWNER", "say": "says", "end": "FINISHED TURN", "lane": "lane", 
 
 def digest(signals, limit, tz=None):
     """Signals as short lines for a model, oldest first, without denied words. Keeps what matters most when there is too much, and says what it dropped."""
-    signals = validate.hider(jload(CONFIG, {}))(signals)
+    signals = validate.hider(validate.config())(signals)
     weight = {"you": 9, "ask": 9, "end": 7, "lane": 6, "ship": 4, "check": 3, "plan": 3, "art": 4, "say": 2, "note": 1}
     cut = {"you": 1500, "end": 1100, "say": 320}
     lines = []
@@ -553,7 +576,7 @@ def main():
     if a.digest:
         print(digest(rows(a.after), a.digest))
         return
-    cfg = jload(CONFIG, {})
+    cfg = validate.config()
     rec = cfg.setdefault("record", {})
     for key, given in (("sources", a.source), ("watch", a.watch), ("roots", a.root)):
         for value in given:
@@ -562,7 +585,7 @@ def main():
             if value not in rec.setdefault(key, []):
                 rec[key].append(value)
     if a.source or a.watch or a.root:
-        jsave(CONFIG, cfg)
+        jsave(validate.CONFIG, cfg)
     with alone():
         if a.again:
             for path in (STATE, SIGNALS):
@@ -575,8 +598,8 @@ def once(whole=False):
     new, arts, r = [], 0, None
     while r is None or (whole and r.waiting):
         try:
-            r = Recorder(jload(CONFIG, {}))
-        except ValueError as exc:
+            r = Recorder(validate.config())
+        except validate.Unreadable as exc:
             sys.exit(f"nothing recorded: {exc}")
         new += r.passes()
         arts += r.arts

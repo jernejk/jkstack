@@ -1196,7 +1196,7 @@ function normalize(raw) {
       numbers: Array.isArray(e.numbers) ? e.numbers.filter(n => n && n.label != null && n.value != null) : [],
       links: links.filter(l => !shots.includes(l)), images,
       causedBy: (Array.isArray(e.causedBy) ? e.causedBy : e.causedBy ? [e.causedBy] : []).map(String),
-      supersedes: e.supersedes ? String(e.supersedes) : ''
+      supersedes: e.supersedes ? String(e.supersedes) : '', raw: Array.isArray(e.raw) ? e.raw : []
     });
   }
   const events = [...byId.values()].sort((a, b) => a.t - b.t || a.id.localeCompare(b.id));
@@ -1493,24 +1493,25 @@ function updateText(R, r) {
   if (h.progress && h.progress.of) L.push(`Progress: ${h.progress.value} of ${h.progress.of} ${h.progress.label || ''}`.trim());
   if (h.best?.text) L.push(`Best so far: ${h.best.text}${h.best.note ? ' (' + h.best.note + ')' : ''}`);
   const inRange = e => r === 'look' ? !prev || !prev.has(e.id) : e.t >= from;
-  const beats = R.events.filter(e => inRange(e) && (e.importance >= 2 || e.open) && e.kind !== 'spend');
+  const told = e => !e.raw.includes('title'), say = (e, k) => e[k] && !e.raw.includes(k) ? ' — ' + e[k] : '';  // an update is for somebody else: no words as they were typed
+  const beats = R.events.filter(e => inRange(e) && told(e) && (e.importance >= 2 || e.open) && e.kind !== 'spend');
   L.push('');
   if (r === 'all' && (R.digest.length || R.chapters.some(c => c.digest))) {
     if (R.digest.length) L.push(...R.digest, '');
     L.push('The story:');
     for (const c of R.chapters) {
       L.push(`- ${c.title} (${fmt.dayTime(c.first)}): ${c.digest || c.summary || ''}`.trim());
-      for (const e of c.key) L.push(`  ${MARK[e.kind] || '·'} ${e.title}`);
+      for (const e of c.key.filter(told)) L.push(`  ${MARK[e.kind] || '·'} ${e.title}`);
     }
   } else {
     L.push(r === 'all' ? 'What happened:' : r === 'look' ? `New since your last look (${look.at ? fmt.dayTime(look.at) : 'first visit'}):` : `Since ${fmt.dayTime(from)}:`);
     if (!beats.length) L.push(R.finished ? '- Run complete. No new milestones in this period.' : '- No new milestones in this period.');
-    for (const e of beats) L.push(`- ${fmt.dayTime(e.t)} ${MARK[e.kind] || '·'} ${e.title}${e.summary ? ' — ' + e.summary : ''}`);
+    for (const e of beats) L.push(`- ${fmt.dayTime(e.t)} ${MARK[e.kind] || '·'} ${e.title}${say(e, 'summary')}`);
   }
   if (R.running.length) { L.push('', 'In progress:'); for (const e of R.running) L.push(`- ${e.title} (since ${fmt.dayTime(e.t)})`); }
   if (R.asks.length) {
     L.push('', 'Waiting on a decision:');
-    for (const e of R.asks) L.push(`- ${e.title}${e.ask ? ' — ' + e.ask : e.summary ? ' — ' + e.summary : ''}${e.choices.length ? ' Options: ' + e.choices.map(c => c.label).join(' / ') + '.' : ''}`);
+    for (const e of R.asks) L.push(`- ${e.title}${say(e, 'ask') || say(e, 'summary')}${e.choices.length ? ' Options: ' + e.choices.map(c => c.label).join(' / ') + '.' : ''}`);
   }
   const mg = R.metrics.filter(m => r === 'all' || m.lastP.t >= from);
   if (mg.length) {

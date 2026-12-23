@@ -112,8 +112,7 @@ def _file(batch, path, me, lead, name=None, model=None, finished=None):
                         if lead and isinstance(given, dict) and given:
                             batch.add(t, lane, "owner", text="; ".join(map(str, given.values())), asked=call["ask"])
                     elif call:
-                        batch.add(t, lane, "tool", tool="shell", input={"command": call["command"]}, cwd=call.get("cwd"),
-                                  out=_text(b.get("content"))[-20000:], ok=not b.get("is_error"))
+                        batch.add(t, lane, "tool", **call, ok=not b.get("is_error"), **({"out": _text(b.get("content"))[-20000:]} if call["tool"] == "shell" else {}))
                 elif b.get("type") == "text" and not r.get("isMeta"):
                     if last and last["t"] != me.get("told"):
                         batch.add(last["t"], lane, "final", text=last["text"], ok=True)
@@ -136,20 +135,19 @@ def _file(batch, path, me, lead, name=None, model=None, finished=None):
 
 
 def _call(batch, lane, t, cwd, b, calls):
+    """Note a call until its result is there: one that the owner or the harness refused did nothing."""
     name, given = b.get("name") or "", b.get("input") if isinstance(b.get("input"), dict) else {}
-    if name == "Bash":
-        calls[b.get("id")] = {"command": given.get("command") or "", "cwd": cwd}
-    elif name == "TodoWrite":
+    if name == "TodoWrite":
         batch.add(t, lane, "plan", steps=[{"text": s.get("content") or "", "state": s.get("status") or ""} for s in given.get("todos") or []])
     elif name in ("AskUserQuestion", "ExitPlanMode"):
         text = " ".join(q.get("question") or "" for q in given.get("questions") or []) or "Approve the plan"
         calls[b.get("id")] = {"ask": text}
         batch.add(t, lane, "ask", text=text, open=True)
-    elif name in ("Edit", "Write", "NotebookEdit"):
-        batch.add(t, lane, "tool", tool="edit", input={"path": given.get("file_path") or given.get("notebook_path") or ""}, ok=True, cwd=cwd)
     else:
-        batch.add(t, lane, "tool", tool=name.split("__")[-1], ok=True, cwd=cwd,
-                  input={k: given[k] for k in ("file_path", "path", "title", "description", "files") if k in given})
+        tool, wanted = {"Bash": ("shell", ("command",)), **dict.fromkeys(("Edit", "Write", "NotebookEdit"), ("edit", ("file_path", "notebook_path")))}.get(
+            name, (name.split("__")[-1], ("file_path", "path", "title", "description", "files")))
+        kept = {k: given[k] for k in wanted if given.get(k)}
+        calls[b.get("id")] = {"tool": tool, "input": {"path": next(iter(kept.values()), "")} if tool == "edit" else kept, "cwd": cwd}
 
 
 def _text(content):

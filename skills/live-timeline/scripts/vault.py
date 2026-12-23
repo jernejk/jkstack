@@ -60,10 +60,24 @@ def looks_right(path, kind):
 
 
 def load():
+    """The manifest. "rev" goes up with every change to an item; live/media.json says which rev it was made from."""
     try:
         return json.loads(MANIFEST.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"v": 1, "items": []}
+        return {"v": 1, "rev": 0, "items": []}
+
+
+def shown():
+    """live/media.json, what the page may show."""
+    try:
+        return json.loads(PUBLIC.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def behind(m):
+    """True when something changed in the vault since the page's list was made, also when the pass that did it was killed."""
+    return shown().get("rev") != m.get("rev", 0)
 
 
 def save(m):
@@ -234,6 +248,9 @@ def add(path, how="made", t=None, lane=None, caption=None, role=None, cfg=None, 
             known["side"] = side
         m["items"].append(known)
         m.get("left", {}).pop(key, None)
+        was = None
+    else:
+        was = dict(known)
     if HOW.get(how, 1) > HOW.get(known.get("how"), 1):
         known["how"] = how
     for field, value in (("t", t), ("lane", lane), ("caption", caption), ("role", role)):
@@ -244,6 +261,8 @@ def add(path, how="made", t=None, lane=None, caption=None, role=None, cfg=None, 
     if final:
         known["final"] = True
     known["score"] = score(known) + (5 if known.get("final") else 0)
+    if known != was:
+        m["rev"] = m.get("rev", 0) + 1
     if own:
         save(m)
     return known
@@ -292,13 +311,13 @@ def still(src, out, sec, at=None):
         os.replace(best, out)
 
 
-def publish(item, clip_mb=60, hide=str):
+def publish(item, clip_mb=60, hide=lambda v: v):
     """Make the web copies the page uses. Returns the public record, without any path from this machine or a denied word."""
     src, base = VAULT / item["file"], f"{item['id']}-{item['sha'][:8]}"
-    out = {"id": item["id"], "kind": item["kind"], "t": item.get("t") or item["made"], "name": hide(title_of(item["src"]))}
+    out = {"id": item["id"], "kind": item["kind"], "t": item.get("t") or item["made"], "name": title_of(item["src"])}
     for k in ("lane", "caption", "role", "side", "of", "take", "w", "h", "sec", "sound", "how", "score", "final"):
         if item.get(k) is not None:
-            out[k] = hide(item[k]) if k in ("lane", "caption") else item[k]
+            out[k] = item[k]
     if item["kind"] == "image":
         full, thumb = MEDIA / f"{base}.jpg", MEDIA / f"{base}-s.jpg"
         if src.suffix.lower() == ".gif":
@@ -340,37 +359,29 @@ def publish(item, clip_mb=60, hide=str):
         out["src"] = f"live/media/{sound.name}"
         if wave.exists():
             out["thumb"] = f"live/media/{wave.name}"
-    return out
+    return hide(out)
 
 
 def refresh(m, want=(), auto=24, clip_mb=60, hide=None):
     """Write live/media.json: every wanted id, then the best of the rest that the owner was shown or a report links."""
     MEDIA.mkdir(parents=True, exist_ok=True)
     hide = hide or validate.hider(validate.config())
-    by_id = {i["id"]: i for i in m["items"]}
-    try:
-        kept = [i["id"] for i in json.loads(PUBLIC.read_text(encoding="utf-8"))["items"]]
-    except (OSError, ValueError, KeyError):
-        kept = []
+    by_id, old = {i["id"]: i for i in m["items"]}, {i["id"]: i for i in shown().get("items") or []}
     best = sorted((i for i in m["items"] if HOW.get(i.get("how"), 1) >= 3 or i.get("final")), key=lambda i: (-i.get("score", 0), i["made"]))
     twins, odd = pairs(m, 3), odd_one(m)
     mate = {i["id"]: twin["id"] for a, b in twins for i, twin in ((a, b), (b, a))}
-    ids = [i for i in dict.fromkeys([*want, *kept, *mate, *(i["id"] for i in best[:auto])]) if i in by_id]
-    old = {}
-    try:
-        old = {i["id"]: i for i in json.loads(PUBLIC.read_text(encoding="utf-8"))["items"]}
-    except (OSError, ValueError, KeyError):
-        pass
+    ids = [i for i in dict.fromkeys([*want, *old, *mate, *(i["id"] for i in best[:auto])]) if i in by_id]
     items = []
     for i in ids:
         try:
             items.append({**publish(by_id[i], clip_mb, hide), **({"mate": mate[i]} if i in mate else {}), **({"odd": True} if odd(by_id[i]) else {})})
         except (OSError, subprocess.SubprocessError):
             if i in old:
-                items.append(old[i])
+                items.append(hide(old[i]))
     items.sort(key=lambda i: i["t"])
+    save(m)  # with the pairs it measured
     tmp = PUBLIC.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"v": 1, "backedUp": len(m["items"]), "items": items}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps({"v": 1, "rev": m.get("rev", 0), "backedUp": len(m["items"]), "items": items}, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     os.replace(tmp, PUBLIC)
     return items
 
@@ -414,6 +425,27 @@ def line(i):
     return f"{i['id']}  {i.get('score', 0):>3}  {(i.get('t') or i['made'])[:16]}  {i['kind']:<5} {extra}  {i.get('lane') or ''}  {i.get('caption') or Path(i['src']).name}"
 
 
+def change(a):
+    """The commands that write."""
+    if a.cmd == "add":
+        for path in a.paths:
+            item = add(path, how="shown", caption=a.caption, role=a.role, lane=a.lane, cfg=validate.config().get("record"))
+            print(line(item) if item else f"skipped {path}: not a picture, clip or sound, missing, empty or over the size limit")
+        refresh(load())
+    elif a.cmd == "poster":
+        m = load()
+        item = next((i for i in m["items"] if i["id"] == a.id and i["kind"] == "video"), None)
+        if not item:
+            sys.exit(f"no clip {a.id}")
+        item["poster"] = a.sec
+        m["rev"] = m.get("rev", 0) + 1
+        refresh(m, [a.id])
+        print(f"{a.id} now shows its frame at {a.sec:g} s")
+    else:
+        there = {i["id"] for i in refresh(load(), a.ids)}
+        print("on the page:", " ".join(i for i in a.ids if i in there) or "none")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd")
@@ -434,26 +466,13 @@ def main():
     p = sub.add_parser("list")
     p.add_argument("--all", action="store_true")
     a = ap.parse_args()
-    if a.cmd == "add":
-        for path in a.paths:
-            item = add(path, how="shown", caption=a.caption, role=a.role, lane=a.lane, cfg=validate.config().get("record"))
-            print(line(item) if item else f"skipped {path}: not a picture, clip or sound, missing, empty or over the size limit")
-        refresh(load())
-    elif a.cmd == "poster":
-        m = load()
-        item = next((i for i in m["items"] if i["id"] == a.id and i["kind"] == "video"), None)
-        if not item:
-            sys.exit(f"no clip {a.id}")
-        item["poster"] = a.sec
-        save(m)
-        refresh(m, [a.id])
-        print(f"{a.id} now shows its frame at {a.sec:g} s")
+    if a.cmd in ("add", "poster", "show"):
+        import record
+        with record.alone():  # the watcher may be in the middle of a pass
+            change(a)
     elif a.cmd == "pairs":
         for x, y in pairs(load(), 40):
             print(line(x), "\n" + line(y), "\n")
-    elif a.cmd == "show":
-        shown = {i["id"] for i in refresh(load(), a.ids)}
-        print("on the page:", " ".join(i for i in a.ids if i in shown) or "none")
     elif a.cmd == "sheet":
         for row in sheet(a.ids, a.out):
             print("  ".join(row))

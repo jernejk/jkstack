@@ -47,9 +47,9 @@ def alive():
 def start(a):
     if alive():
         sys.exit("a watcher is already running for this folder; stop it first")
-    cfg, state = record.jload(record.CONFIG, {}), record.jload(record.STATE, None)
+    cfg, state = tell.validate.config(), record.jload(record.STATE, None)
     if a.tell and state and not all(tell.roles(cfg, state)):
-        sys.exit(f"--tell: {tell.nobody(cfg, state)}. Without --tell the page is recorded all the same")
+        sys.exit(f"--tell: {tell.nobody(state)}. Without --tell the page is recorded all the same")
     STOP.unlink(missing_ok=True)
     KEEPER.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, str(Path(__file__).resolve()), "run", "--hours", str(a.hours), "--every", str(a.every), *(["--tell"] if a.tell else []), *(["--serve", str(a.serve)] if a.serve else []), "--page", a.page]

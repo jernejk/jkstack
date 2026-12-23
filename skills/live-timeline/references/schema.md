@@ -121,6 +121,7 @@ hour or two on a night run, one or two a day on a multi-day run. Titles are two 
 | `thread` | optional | The T3 thread doing the work; links the lane to it. |
 | `choices` | on `blocked` | 2–6 short options when the owner must pick one: shown under "Needs you". Each is a label of 80 characters or fewer, or `{ "label": "Neon", "image": "live/thumbs/neon.jpg" }` to show a reviewed snapshot beside the option. The image path follows the rules under "Image snapshots"; text and the update use the label. |
 | `supersedes` | optional | The id this corrects. The old one leaves the story and shows as "Replaces". |
+| `raw` | optional | The fields that hold words as somebody typed them: a list of `title`, `summary`, `why`, `ask`. They show on this page only; copies, films and updates leave them out. The recorder fills it for the owner's messages, reports and questions. An `edit` that writes such a field anew takes it off the list. |
 
 **Importance.** `3` only for breakthroughs, blockers and beats the lead tags `[key]`: a few a day. `2` for anything that
 changes what a lane does next. `1` for progress, repeats and housekeeping.

@@ -32,7 +32,7 @@ sys.path.insert(0, str(SKILL / "scripts"))
 import readers  # noqa: E402
 from serve import page_name_ok  # noqa: E402  (the page-name rule serve.py enforces at start-up)
 
-SCRIPTS = ["validate.py", "patch.py", "collect.py", "ingest.py", "digest.py", "brief.py", "recent.py", "snap.py", "export.py",
+SCRIPTS = ["validate.py", "patch.py", "collect.py", "ingest.py", "digest.py", "brief.py", "recent.py", "snap.py", "export.py", "export_visibility.py",
            "record.py", "vault.py", "pace.py", "front.py", "feed.py", "tell.py", "watch.py", "serve.py"]
 
 
@@ -191,6 +191,10 @@ def main():
               "collect.py --state-out PATH still gets its cursor written to PATH.")
         return
 
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(live))
+    import validate
+    a.tz = validate.zone(a.tz, {"deny": deny})
     now = now_iso(a.tz)
     owner_id = re.sub(r"[^a-z0-9]+", "", a.owner.lower()) or "owner"
     lanes = [{"id": owner_id, "name": a.owner, "short": a.owner[:8], "status": "running", "human": True}]
@@ -253,9 +257,6 @@ def main():
         "- Choose **Stage** or press **S** to present the entire story, live or offline. Use arrows or swipe to step, Esc to return.\n"
         "- `collect.py` prints what changed in the sources since the last pass; `brief.py` writes a progress update.\n"
         "- `SCHEMA.md` has the fields, kinds, style guide and worked examples. `keeper/config.json` lists sources, spend and the deny list.\n")
-    sys.dont_write_bytecode = True
-    sys.path.insert(0, str(live))
-    import validate
     errors, warnings, _ = validate.check(live / "events.json")
     print("\n".join(["warn: " + w for w in warnings] + ["error: " + e for e in errors]) or "feed OK")
     print(f"page   {page}\nfeed   {live / 'events.json'}\nconfig {cfg_path}" + ("" if a.source else "  (fill in sources, t3, spend, deny)"))
