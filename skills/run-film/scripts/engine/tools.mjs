@@ -49,9 +49,11 @@ export function ff(list, {bin = FFMPEG, input, raw} = {}) {
 }
 export function probe(file) {
   const j = JSON.parse(ff(['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], {bin: FFPROBE})), v = j.streams.find(s => s.codec_type === 'video' && s.disposition?.attached_pic !== 1), a = j.streams.find(s => s.codec_type === 'audio'), sec = Number(j.format.duration) || 0
-  const [n, d] = (v?.avg_frame_rate ?? '0/1').split('/').map(Number), turn = Math.abs(Number(v?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? v?.tags?.rotate ?? 0)) % 180 === 90
-  const moving = v && sec > .15 && n > 0 && !/^(png|mjpeg|webp|bmp|tiff|jpegxl)$/.test(v.codec_name) || v?.codec_name === 'gif' && sec > .15
-  return {kind: moving ? 'video' : v ? 'image' : 'audio', ...(v ? {w: turn ? v.height : v.width, h: turn ? v.width : v.height} : {}), ...(moving ? {fps: Math.round(n / (d || 1) * 1000) / 1000, count: Math.max(1, Number(v.nb_frames) || Math.floor(sec * n / (d || 1)))} : {}), ...(moving || !v ? {sec: Math.round(sec * 100) / 100, sound: !!a} : {})}
+  // A recording that writes a picture only when something moves says little with its average. Then the clock is the one its pictures were taken by.
+  const rate = q => { const [n, d] = String(q ?? '').split('/').map(Number); return n > 0 && d > 0 ? n / d : 0 }, mean = rate(v?.avg_frame_rate), own = rate(v?.r_frame_rate), gaps = own > mean * 1.02, fps = gaps ? Math.max(mean, Math.min(60, own)) : mean
+  const turn = Math.abs(Number(v?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? v?.tags?.rotate ?? 0)) % 180 === 90
+  const moving = v && sec > .15 && mean > 0 && !/^(png|mjpeg|webp|bmp|tiff|jpegxl)$/.test(v.codec_name) || v?.codec_name === 'gif' && sec > .15
+  return {kind: moving ? 'video' : v ? 'image' : 'audio', ...(v ? {w: turn ? v.height : v.width, h: turn ? v.width : v.height} : {}), ...(moving ? {fps: Math.round(fps * 1000) / 1000, count: Math.max(1, !gaps && Number(v.nb_frames) || Math.floor(sec * fps))} : {}), ...(moving || !v ? {sec: Math.round(sec * 100) / 100, sound: !!a} : {})}
 }
 
 const under = (base, ...tests) => { let at = [base]; for (const t of tests) at = at.flatMap(d => existsSync(d) && statSync(d).isDirectory() ? readdirSync(d).filter(f => t.test(f)).sort().reverse().map(f => join(d, f)) : []); return at }

@@ -18,7 +18,7 @@ const RULES = "default-src 'none'; script-src 'self'; connect-src 'self'; font-s
 
 // jobs: {total, take(worker) -> job or null, frame(n, jpeg), board(jpeg)}
 async function session({folder, film, plan, scale = 1, quality = .95, workers = 1}, jobs) {
-  const reels = new Map(), roots = {'/engine/': ENGINE, '/assets/': ASSETS, '/film/': folder}, report = {small: []}, refused = new Set(); let settle, last = Date.now(), done = 0, look
+  const reels = new Map(), roots = {'/engine/': ENGINE, '/assets/': ASSETS, '/film/': folder}, report = {small: [], told: []}, refused = new Set(); let settle, last = Date.now(), done = 0, look
   const ended = new Promise((yes, no) => { settle = {yes, no} }), fail = text => settle.no(new Error(text))
   // Out of the film's folder come the files that the film names and, when it has scenes of its own, the modules in that folder.
   const named = new Set([...[...Object.values(film.media ?? {}), ...(film.look?.faces ?? [])].map(f => within(folder, f.file ?? '')), ...(film.own ? modules(folder) : [])])
@@ -34,7 +34,7 @@ async function session({folder, film, plan, scale = 1, quality = .95, workers = 
       if (path === '/next') { const job = await jobs.take(w); return give('application/json', JSON.stringify(job ?? {done: true})) }
       if (path === '/ready') { look ??= JSON.parse(String(await body(req))); return give('text/plain', 'ok') }
       if (path === '/error') { const text = String(await body(req)); give('text/plain', 'ok'); return fail(text + (refused.size ? `\nNot handed out: ${[...refused].join(', ')}. A scene of your own can load the modules in the folder of the film, but none from node_modules or outside of it, and the files that film.json names.` : '')) }
-      if (path === '/done') { report.small.push(...JSON.parse(String(await body(req))).small); give('text/plain', 'ok'); if (++done === workers) settle.yes(); return }
+      if (path === '/done') { const {small, told} = JSON.parse(String(await body(req))); report.small.push(...small); report.told.push(...told.flatMap(([n, texts]) => texts.map(t => [n, t]))); give('text/plain', 'ok'); if (++done === workers) settle.yes(); return }
       if (path === '/board') { await jobs.board(await body(req)); return give('text/plain', 'ok') }
       if (path.startsWith('/frame/')) { await jobs.frame(Number(path.slice(7)), await body(req)); return give('text/plain', 'ok') }
       if (path.startsWith('/clip/')) {

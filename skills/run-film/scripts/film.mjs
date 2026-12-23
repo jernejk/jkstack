@@ -31,7 +31,7 @@ import {AAC, args, ff, FFPROBE, load, probe, Stop, tidy, whole, within} from './
 import {cues, mediaOf, plan as timed, SCENES, DRAWN} from './engine/plan.mjs'
 import {ahead, draft, gather, record} from './engine/draft.mjs'
 import {beats, mix, music} from './engine/sound.mjs'
-import {denied, file_, words_} from './engine/check.mjs'
+import {denied, file_, shown_, words_} from './engine/check.mjs'
 import {board, drawn, movie, stills} from './engine/render.mjs'
 
 const o = args(process.argv.slice(2)), [command, target] = o._, print = t => console.log(t)
@@ -53,8 +53,12 @@ function open(folder) {
 }
 const stamp = (at, zone) => { const d = new Date(Date.parse(at) + zone * 60000), h = d.getUTCHours(); return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}` }
 const report = ({ok, look}) => { for (const t of ok) print('  ok    ' + t); for (const t of look) print('  LOOK  ' + t); return look.length }
-const check = ({film, plan, r, folder, deny}) => report(words_(film, plan, r, {folder, deny}))
-const type = small => small.length && print('  LOOK  small type or too many words for the space:\n' + small.map(([t, v]) => `          ${typeof v === 'number' ? v + ' px' : v}: "${t}"`).join('\n'))
+const check = set => { const got = words_(set.film, set.plan, set.r, set); set.known = got.look; return report(got) }
+// What only the drawing shows: the size of the type, and private words that nobody could find in the texts.
+const after = (set, {small, told}) => {
+  if (small.length) print('  LOOK  small type or too many words for the space:\n' + small.map(([t, v]) => `          ${typeof v === 'number' ? v + ' px' : v}: "${t}"`).join('\n'))
+  return report({ok: [], look: shown_(told, set.deny).filter(l => !set.known?.includes(l)).map(l => 'in the pictures: ' + l)})
+}
 function table({film, plan}) {
   for (const s of plan.scenes) { const pics = [s.media, s.before, s.after, s.left, s.right].flat().filter(Boolean).map(m => m.id ?? m).filter(() => s.type !== 'code').join(' '); print(`${String(s.n).padStart(3)}  ${s.t0.toFixed(1).padStart(5)} s  ${s.d.toFixed(1).padStart(4)} s  ${s.type.padEnd(8)} ${[s.asked && `“${s.asked.text}”`, s.type === 'open' || s.type === 'end' ? s.title : '', ...s.say, s.why, s.fix].filter(Boolean).join('  /  ')}${pics ? `   [${pics}]` : ''}`) }
   print(`     ${plan.seconds.toFixed(1)} s in all, ${film.scenes.length - plan.scenes.length ? film.scenes.length - plan.scenes.length + ' scenes are off, ' : ''}music: ${film.music === false ? 'none' : typeof film.music === 'string' ? film.music : film.music?.file ?? 'the first bed'}`)
@@ -77,8 +81,8 @@ const commands = {
     print(`\nNow make it yours: node ${process.argv[1]} board ${folder}`)
   },
   plan() { const set = open(resolve(target ?? '.')); table(set); check(set) },
-  async board() { const set = open(resolve(target ?? '.')), b = await board(set, join(set.folder, 'out/board.jpg'), {cols: Number(o.cols ?? 4)}); table(set); check(set); type(b.small); print(`  colours: ${b.look.mode}, hue ${b.look.hue} ("look": {"hue", "mode"} changes them)\n${b.file}`) },
-  async still() { const set = open(resolve(target ?? '.')), at = String(o.at ?? '').split(',').map(Number); if (!o.at || at.some(Number.isNaN)) throw new Stop('--at takes seconds, for example --at 3.5,12'); const s = await stills({...set, scale: Number(o.scale ?? 1)}, at, t => join(set.folder, `out/still-${t.toFixed(2)}.jpg`)); s.files.forEach(f => print(f)); type(s.small) },
+  async board() { const set = open(resolve(target ?? '.')), b = await board(set, join(set.folder, 'out/board.jpg'), {cols: Number(o.cols ?? 4)}); table(set); check(set); after(set, b); print(`  colours: ${b.look.mode}, hue ${b.look.hue} ("look": {"hue", "mode"} changes them)\n${b.file}`) },
+  async still() { const set = open(resolve(target ?? '.')), at = String(o.at ?? '').split(',').map(Number); if (!o.at || at.some(Number.isNaN)) throw new Stop('--at takes seconds, for example --at 3.5,12'); const s = await stills({...set, scale: Number(o.scale ?? 1)}, at, t => join(set.folder, `out/still-${t.toFixed(2)}.jpg`)); s.files.forEach(f => print(f)); after(set, s) },
   async sheet() {
     const folder = resolve(target ?? '.'), film = load(join(folder, 'film.json')), r = behind(film, folder), ids = o._.slice(2); denied(r, o.words); if (!ids.length) throw new Stop('sheet needs a file: an id from python3 live/vault.py, or a path')
     const {table, wrong} = collect({scenes: [{type: 'show', media: ids}]}, folder, r); if (wrong.length) throw new Stop(wrong.join('\n'))
@@ -86,13 +90,13 @@ const commands = {
     const each = {music: false, look: film.look, media: table, scenes: cells.map(c => ({type: 'show', media: {id: c.id, from: c.s, stop: c.s}, beats: 4}))}, plan = timed(each, null); plan.scenes.forEach((s, i) => { s.look = [1.5]; s.text = cells[i].text })
     mkdirSync(join(folder, 'out'), {recursive: true}); print((await board({folder, film: each, plan}, join(folder, `out/sheet-${basename(ids[0]).replace(/[^\w-]+/g, '-')}.jpg`), {cols: Number(o.cols ?? Math.min(5, cells.length))})).file)
   },
-  async look() { const set = open(resolve(target ?? '.')), m = await movie({...set, scale: .5, quality: .85}, join(set.folder, 'out/look.mp4'), {fps: 15, crf: 24, preset: 'veryfast', audio: o.from || o.to ? undefined : sound(set), from: Number(o.from ?? 0), to: Number(o.to ?? set.plan.seconds), jobs, progress}); print(`${m.file}  (${((Number(o.to) || set.plan.seconds) - Number(o.from ?? 0)).toFixed(1)} s of film, drawn in ${m.took.toFixed(0)} s)`); type(m.small) },
+  async look() { const set = open(resolve(target ?? '.')), m = await movie({...set, scale: .5, quality: .85}, join(set.folder, 'out/look.mp4'), {fps: 15, crf: 24, preset: 'veryfast', audio: o.from || o.to ? undefined : sound(set), from: Number(o.from ?? 0), to: Number(o.to ?? set.plan.seconds), jobs, progress}); print(`${m.file}  (${((Number(o.to) || set.plan.seconds) - Number(o.from ?? 0)).toFixed(1)} s of film, drawn in ${m.took.toFixed(0)} s)`); after(set, m) },
   async render() {
     const set = open(resolve(target ?? '.')); table(set); const first = check(set), out = resolve(o.out ?? join(set.folder, 'out/film.mp4')), fps = Number(o.fps ?? 30)
-    const m = await movie(set, out, {fps, audio: sound(set), title: set.film.title, crf: Number(o.crf ?? 18), jobs, progress}); type(m.small)
+    const m = await movie(set, out, {fps, audio: sound(set), title: set.film.title, crf: Number(o.crf ?? 18), jobs, progress}), late = after(set, m)
     // The poster has a place of its own: next to a film that goes elsewhere, somebody's picture may have that name.
     const poster = join(set.folder, 'out', basename(out).replace(/\.\w+$/, '') + '.jpg'), at = Number(o.poster ?? set.film.poster ?? set.plan.scenes[0].t0 + set.plan.scenes[0].look.at(-1)); await stills({...set, quality: .9}, [at], () => poster)
-    print(`\n${out}  (${m.pictures} pictures, drawn in ${m.took.toFixed(0)} s by ${m.workers} browser${m.workers > 1 ? 's' : ''})\n${poster}`); const more = report(file_(out, set.plan, {silent: set.film.music === false})); if (first + more) print(`\n${first + more} things to look at. Watch it once at full length before you hand it over.`)
+    print(`\n${out}  (${m.pictures} pictures, drawn in ${m.took.toFixed(0)} s by ${m.workers} browser${m.workers > 1 ? 's' : ''})\n${poster}`); const more = report(file_(out, set.plan, {silent: set.film.music === false})); if (first + late + more) print(`\n${first + late + more} things to look at. Watch it once at full length before you hand it over.`)
   },
   sound() {
     const set = open(resolve(target ?? '.')); if (!o.into) { const file = sound(set); return file && print(file) }

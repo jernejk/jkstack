@@ -8,8 +8,9 @@ export class Reel {
   constructor(file, {fps, count, w}) { Object.assign(this, {file, fps, count, wide: w > 1920}); this.have = new Map(); this.next = -1; this.child = null; this.queue = Promise.resolve() }
   open(n) {
     this.close(); this.have.clear(); this.next = n; this.rest = Buffer.alloc(0); this.over = false
-    // Every picture gets its number from an even clock, so a screen recording with gaps still plays at its own speed.
-    const child = this.child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2', '-ss', Math.max(0, (n - .5) / this.fps).toFixed(5), '-i', this.file, '-an', '-vf', `fps=${this.fps}${this.wide ? ',scale=1920:-2' : ''}`,
+    // Every picture gets its number from an even clock, so a screen recording with gaps still plays at its own speed. The clock starts at the
+    // moment of picture n. What was read before it is not cut off: in a gap the last picture stands, not the one that comes after it.
+    const child = this.child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2', '-noaccurate_seek', '-ss', (n / this.fps).toFixed(6), '-i', this.file, '-an', '-vf', `fps=${this.fps}:start_time=0${this.wide ? ',scale=1920:-2' : ''}`,
       '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '2', '-pix_fmt', 'yuvj420p', '-strict', 'unofficial', 'pipe:1'], {stdio: ['ignore', 'pipe', 'pipe']})
     child.on('close', hold(() => child.kill('SIGKILL'))); this.err = ''; child.stderr.on('data', d => { this.err = (this.err + d).slice(-600) })
     child.stdout.on('data', d => { if (child === this.child) this.take(d) })

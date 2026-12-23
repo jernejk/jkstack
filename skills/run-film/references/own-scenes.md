@@ -25,7 +25,7 @@ export {throw_ as throw}
 - `at` in `film.json` gives moments in beats; they arrive as seconds in `s.marks`. So your scene lands on the music and the checks know about it. Set `beats` or `seconds`, or it stays as long as its words need.
 - Automatic sounds don't know your scene. Add `"sounds": [{"play": "bell", "beat": 6}]`, one for each turn.
 - Files it draws from belong into the scene's `"media"`, so that they are copied and known. Data goes into a module beside it: `import rows from '/film/rows.mjs'`. Its page is told to load nothing else, no other file and no address, so a slip shows up as an error. That is no wall: a program that means harm may find a way out.
-- The check for private words reads every module in the folder of the film, also those in folders below it. A word that the program puts together from pieces, or that stands in a picture, it cannot find.
+- The check for private words reads every module in the folder of the film, also those in folders below it. While a picture is drawn it also reads each word that `fillText` and `strokeText` put on a canvas, so it finds one that your program puts together from pieces: `render` sees them all, `board` and `still` what they draw. A word that stands in a picture it cannot find.
 - It can load the kit and the modules in the folder of the film, nothing from `node_modules` or from outside. Copy the one file you need next to it.
 - It is a program that runs on this computer. Use a module that you wrote or have read, never one that came with somebody's files.
 

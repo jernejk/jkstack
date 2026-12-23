@@ -34,15 +34,17 @@ function strings(film, s) {
 // The numbers that the record states. Time stamps and ids hold digits too, but they state nothing; a stamp only vouches for its own minute.
 const STAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, IDS = /https?:\S+|\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b\d{4}-\d{2}-\d{2}\b/gi
 const CLOCK = /(?<![\d:])(\d{1,2}):([0-5]\d)(?::\d{2})?(?:\s?([ap])\.?m\b\.?)?(?![\d:])/gi
-// The numbers of a text. "2 million" is 2000000, give or take what its last digit leaves open, and "17 h 42 min" is 1062 minutes. A plain 1 or 2
-// is a word like any other (small); with a unit it measures something.
+// The numbers of a text. "2 million" is 2000000, give or take what its last digit leaves open, and "17 h 42 min" is 1062 minutes. A plain 0, 1 or 2
+// is a word like any other (small); with a unit or a price it measures something.
 const GREAT = {hundred: 1e2, thousand: 1e3, k: 1e3, million: 1e6, M: 1e6, billion: 1e9, bn: 1e9}, LONG = /(\d+)\s?h(?:ours?|rs?)?\s(\d{1,2})\s?m(?:in(?:ute)?s?)?\b/gi
-const UNIT = /^\s?(?:[%×°€$]|(?:x|times|percent|[mµn]?s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|weeks?|[kKMGT]?i?B|fps|px)\b)/, small = (v, unit) => !unit && Number.isInteger(v) && Math.abs(v) < 3
+const UNITS = ['x|times|fold|percent|per cent|pct', '[nµμum]?s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|days?|weeks?|months?|years?', '[kKMGTP]?i?B|bytes?|[kKMGT]?bits?|[kKMGT]b|[kMGT]?bps', '[kMGT]?Hz|[mkMG]?(?:V|W|Wh)|mA|m?Ah|kJ|kN|k?cal|[hkM]?Pa|K|deg|degrees?',
+  '[nµμcdmk]m|inch(?:es)?|ft|feet|yards?|miles?|met(?:er|re)s?|[µμmk]?g|grams?|kilos?|t|tons?|tonnes?|lbs?|oz|[mcdh]?[lL]|lit(?:er|re)s?', 'fps|px|pt|dpi|ppi|rpm|bpm|dB(?:TP)?|LUFS|LU', 'dollars?|cents?|euros?|pounds?|bucks|USD|AUD|NZD|CAD|EUR|GBP|CHF|JPY']
+const UNIT = new RegExp(`^[\\s-]?(?:[%‰×°€$£¥₹Ω]|(?:${UNITS.join('|')})\\b)`), PRICE = /(?:[$€£¥₹×]|\b(?:USD|AUD|NZD|CAD|EUR|GBP|CHF|JPY))\s?$/, small = (v, unit) => !unit && Number.isInteger(v) && Math.abs(v) < 3
 function numbers(t) {
   const text = bare(t).replace(CLOCK, ' ').replace(LONG, (_, h, m) => `${h * 60 + +m} min`)
   return [...text.matchAll(/(?<!\w)\d[\d,]*(?:\.\d+)?/g)].flatMap(m => {
-    const rest = text.slice(m.index + m[0].length), great = rest.match(/^\s?(hundred|thousand|million|billion|bn|k|M)\b/), times = GREAT[great?.[1]] ?? 1
-    return m[0].replace(/,(?=\d{3}(?!\d))/g, '').split(',').filter(Boolean).map(d => ({d: Number(d) * times, text: d + (great?.[0] ?? ''), half: great ? times / 2 / 10 ** (d.split('.')[1]?.length ?? 0) : 0, small: small(Number(d) * times, UNIT.test(rest)), before: text.slice(0, m.index)}))
+    const rest = text.slice(m.index + m[0].length), great = rest.match(/^\s?(hundred|thousand|million|billion|bn|k|M)\b/), times = GREAT[great?.[1]] ?? 1, before = text.slice(0, m.index), unit = UNIT.test(rest) || PRICE.test(before)
+    return m[0].replace(/,(?=\d{3}(?!\d))/g, '').split(',').filter(Boolean).map(d => ({d: Number(d) * times, text: d + (great?.[0] ?? ''), half: great ? times / 2 / 10 ** (d.split('.')[1]?.length ?? 0) : 0, unit, before, small: small(Number(d) * times, unit)}))
   })
 }
 const clocks = t => [...bare(t).matchAll(CLOCK)].map(([text, h, m, half]) => ({text, at: (half ? [h % 12 + (/p/i.test(half) ? 12 : 0)] : +h <= 12 ? [h % 12, h % 12 + 12] : [+h]).map(q => q * 60 + +m)}))
@@ -64,15 +66,16 @@ function stated(r, zone) {
 }
 // Numbers that are drawn and not written: bars, boxes and the points of a line.
 const drawn = s => (s.type === 'count' ? s.items.flatMap(i => [i.from, i.to, i.of].map(v => [v, i.label, i.unit])) : s.type === 'trend' ? [...s.points.map(p => [p.y, p.label ?? p.x, s.unit]), [s.target?.y, s.target?.label, s.unit]] : []).filter(([v]) => typeof v === 'number')
-// Nobody takes the number in these for a finding: a file, an address, the time over a message, lines of code, and "Version 3" on a label.
-const FREE = /^(file|url|when|until|nowText|asked(\..*)?)$/, LINES = /^(before|after)$/, LABEL = /^(labels|frames\.label)$/
+// Nobody takes the number in these for a finding: a file, an address, the time over a message, lines of code, and "Version 3" on a label or in a
+// name. "Build 820 ms" is one.
+const FREE = /^(file|url|when|until|nowText|asked(\..*)?)$/, LINES = /^(before|after)$/, LABEL = /(?:^|\.)(?:labels?|name|group|tag|title|x)$/
 const NAMED = /\b(?:version|ver|v|round|day|week|part|step|level|stage|phase|build|beta|alpha|rc|try|take|draft|attempt|idea|option|variant|model|no|nr|number|page|scene|sketch|design|prototype|iteration|release)[\s.#-]*$/i
 function unproven(film, r, scenes) {
   const {known, minutes} = stated(r ?? {front: {}, pulse: {}, events: {}}, film.zone ?? 0), odd = new Set()
   for (const [s, all] of scenes) {
     for (const [v, name, unit] of drawn(s)) if (!small(v, unit) && !known.has(v)) odd.add(`scene ${s.n}: ${v}${name ? ` for "${name}"` : ''}`)
     for (const [way, text] of all) if (!FREE.test(way) && !(s.type === 'code' && LINES.test(way)) && !text.replace(STAMP, '').match(/^$/)) {
-      for (const q of numbers(text)) if (!q.small && !(LABEL.test(way) && NAMED.test(q.before)) && !known.has(q.d) && !(q.half && [...known].some(v => Math.abs(v - q.d) <= q.half))) odd.add(`scene ${s.n}: ${q.text} in "${text}"`)
+      for (const q of numbers(text)) if (!q.small && !(LABEL.test(way) && !q.unit && NAMED.test(q.before)) && !known.has(q.d) && !(q.half && [...known].some(v => Math.abs(v - q.d) <= q.half))) odd.add(`scene ${s.n}: ${q.text} in "${text}"`)
       for (const c of clocks(text)) if (!c.at.some(q => minutes.has(q))) odd.add(`scene ${s.n}: ${c.text} in "${text}"`)
     }
   }
@@ -93,21 +96,28 @@ function misquoted(s, said) {
 const SECRET = [[/[\w.+-]+@[\w-]+\.[\w.]+/, 'an e-mail address'], [/(?:\/Users\/|\/home\/|C:\\Users\\)\w+/, 'a path on somebody\'s machine'], [/\b(?:sk|pk|ghp|gho|xox[abp]|AKIA|AIza)[-_]?[A-Za-z0-9]{12,}/, 'something that looks like a key'], [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i, 'an internal id'], [/\b[\w-]+\.ts\.net\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b|\blocalhost\b|\b127\.0\.0\.1\b/, 'an address inside a private network'], [/(?:\+\d{2}|\b0)[\d ]{8,13}\b/, 'a phone number']]
 // A private word counts from the start of a word on, so "Fox" is found in "FoxCorp", "fox's" and "loadFoxCorp"; one of up to three letters has
 // to stand alone. The words of a name may be joined in any way: "Blue Fox" is also "blue-fox" and "BlueFox".
-// Both are compared as the eye reads them: a letter and its accent are one character, and what cannot be seen is gone. A link counts decoded, too.
-const eye = t => bare(String(t).normalize('NFKC').replace(/[\u00ad\u034f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/g, '')), link = t => { try { const d = decodeURIComponent(t); return d === t ? t : `${t} ${d}` } catch { return t } }
+// Both are compared as the eye reads them: what cannot be seen is gone, and a letter and its accent are one character. A sign that stands for
+// letters or digits is read both ways, as a gap and as a part of the word: "Acme™" is "Acme" and "AcmeTM". A link counts decoded, too.
+const seen = t => String(t).replace(/[\p{DI}\ufff9-\ufffb]/gu, ''), eye = t => bare(seen(t).normalize('NFKC')), apart = t => seen(t).replace(/[\p{S}\p{Nl}\p{No}\p{Lm}ªº]/gu, c => c.normalize('NFKC') === c ? c : ' '), eyes = ([where, t]) => [...new Set([eye(t), eye(apart(t))])].map(q => [where, q])
+const link = t => { const d = String(t).replace(/(?:%[\da-f]{2})+/gi, m => { try { return decodeURIComponent(m) } catch { return m } }); return d === t ? t : `${t} ${d}` }
 const HUMP = '(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll})', edge = c => /\p{L}/u.test(c) ? `(?:(?<!\\p{L})|(?!\\p{L})|${HUMP})` : /\p{N}/u.test(c) ? '(?:(?<!\\p{N})|(?!\\p{N}))' : ''
 // Every character is written as its number, so that none of them means something to the pattern: "ACME\Sam", "C++".
 const sign = c => `\\u{${c.codePointAt(0).toString(16)}}`, either = c => `(?:${[...new Set([c, c.toLowerCase(), c.toUpperCase()])].map(v => [...v].map(sign).join('')).join('|')})`
 const finder = word => { const w = eye(word).trim(), split = w.split(/[\s_-]+/).filter(Boolean), parts = split.length ? split : [w], last = parts.at(-1); return new RegExp(edge([...parts[0]][0]) + parts.map(p => [...p].map(either).join('')).join('[^\\p{L}\\p{N}]*') + (w.length < 4 ? edge([...last].at(-1)) : ''), 'u') }
-function private_(film, scenes, deny, folder) {
-  const look = [], lines = [['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, text]))].map(([where, text]) => [where, eye(link(text))])
-  // A scene of the film's own may hold its words in a module, or in one that this one loads. The points of a drawing look like phone numbers.
-  const code = film.own && folder ? sources(folder).map(([name, text]) => [name, eye(text)]) : []
+// The text of a module as the program reads it: '\u00c5se' is Åse, and 'O\'Connor' has no backslash.
+const CHARS = {n: '\n', t: '\t', r: '\r', b: ' ', f: ' ', v: ' ', 0: ' '}, unescaped = code => code.replace(/\\(?:u\{([\da-f]{1,6})\}|u([\da-f]{4})|x([\da-f]{2})|(\r\n|[^]))/gi, (_, a, b, c, d) => d === undefined ? String.fromCodePoint(Math.min(0x10ffff, parseInt(a ?? b ?? c, 16))) : /[\r\n\u2028\u2029]/.test(d) ? '' : CHARS[d] ?? d)
+// lines: [where, text]. code: the same out of modules and drawings; there the points of a drawing look like phone numbers.
+function leaks(lines, code, deny) {
+  const look = []; lines = lines.flatMap(eyes); code = code.flatMap(eyes)
   for (const [re, what] of SECRET) { const at = [...lines, ...(what === 'a phone number' ? [] : code)].find(([, text]) => re.test(text)); if (at) look.push(`${at[0]} shows ${what}: "${at[1].match(re)[0]}"`) }
   const hits = deny.map(finder).map(re => [...lines, ...code].filter(([, text]) => re.test(text)).map(([where]) => where)).filter(at => at.length)
   if (hits.length) look.push(`${hits.length} word${hits.length > 1 ? 's' : ''} of your private list ${hits.length > 1 ? 'are' : 'is'} in ${[...new Set(hits.flat())].join(', ')}`)
   return look
 }
+// A scene of the film's own may hold its words in a module, or in one that this one loads.
+const private_ = (film, scenes, deny, folder) => leaks([['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, link(text)]))], film.own && folder ? sources(folder).flatMap(([name, text]) => [[name, text], [name, unescaped(text)]]) : [], deny)
+// And what the drawn pictures really showed, as [scene, words]: a word may be put together from pieces, and no look into a module finds that.
+export const shown_ = (told, deny = []) => leaks([], told.map(([n, text]) => [n ? `scene ${n}` : 'a drawing that a module made beforehand', text]), deny)
 // The private words: --words FILE and the "deny" list of the run. A list that is named and cannot be read stops the work: without it nobody
 // knows what must stay out.
 export function denied(r, file) {
@@ -115,7 +125,9 @@ export function denied(r, file) {
   const d = r?.config?.deny ?? {}, home = f => resolve(r?.run ?? '.', String(f).replace(/^~(?=$|[\\/])/, homedir())), gone = (who, f, why = 'is not there') => new Stop(`${who} names ${f}, which ${why}. Nothing was made: without the list nobody knows what must stay out.`), RUN = '"deny" in live/keeper/config.json'
   const read = (f, who) => { if (!existsSync(f) || !statSync(f).isFile()) throw gone(who, f); let text; try { text = new TextDecoder('utf-8', {fatal: true}).decode(readFileSync(f)) } catch { throw gone(who, f, 'cannot be read as UTF-8 text') } return text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) }
   const names = list(d.wordsFromDirs).map(home).flatMap(f => { if (!existsSync(f)) throw gone(RUN, f); return readdirSync(f, {withFileTypes: true}).filter(e => e.isDirectory()).flatMap(e => eye(e.name).match(/\p{L}{4,}/gu) ?? []) }).filter(w => !/^(group|holdings|trust|family|funds?|test|data)$/i.test(w))
-  return [...new Set([...(file ? read(resolve(file), '--words') : []), ...(d.wordsFile ? read(home(d.wordsFile), RUN) : []), ...names, ...list(d.phrases)])].filter(w => bare(w).trim())
+  // A list may be written with bullets, and a line that only divides it is no word. "Acme™" on the list is the name Acme.
+  const word = w => eye(String(w).replace(/^\s*[-*+•–]\s+/, '').replace(/[\s™®©℠]+$/, '')).trim()
+  return [...new Set([...(file ? read(resolve(file), '--words') : []), ...(d.wordsFile ? read(home(d.wordsFile), RUN) : []), ...names, ...list(d.phrases)].map(word))].filter(w => /[^-+•–—_=#.\s]/.test(w))
 }
 
 export function words_(film, plan, r, {deny = [], folder} = {}) {
@@ -125,7 +137,7 @@ export function words_(film, plan, r, {deny = [], folder} = {}) {
   if (plan.seconds > 95) look.push(`${plan.seconds.toFixed(0)} s is long. A minute is watched to the end; take the weakest scene out ("off": true).`); else ok.push(`${plan.scenes.length} scenes, ${plan.seconds.toFixed(1)} s`)
   const kinds = plan.scenes.map(s => s.type); kinds.forEach((k, i) => { if (i > 1 && k === kinds[i - 1] && k === kinds[i - 2] && DRAWN.has(k)) look.push(`scenes ${i - 1} to ${i + 1} are all "${k}": the eye gets tired`) })
   const shown = plan.scenes.flatMap(s => mediaOf(s).map(m => m.id)), often = [...new Set(shown)].filter(id => shown.filter(x => x === id).length > 3); if (often.length) look.push(`seen more than three times: ${often.join(', ')}. The vault may have other pictures.`)
-  const odd = unproven(film, r, scenes); if (!r) { if (odd.length) look.push(`no record stands behind this film, so nobody checked its numbers: ${odd.slice(0, 4).join('; ')}${odd.length > 4 ? ` and ${odd.length - 4} more` : ''}`) } else odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('the numbers are in the record (a plain 1 or 2 is not looked at)')
+  const odd = unproven(film, r, scenes); if (!r) { if (odd.length) look.push(`no record stands behind this film, so nobody checked its numbers: ${odd.slice(0, 4).join('; ')}${odd.length > 4 ? ` and ${odd.length - 4} more` : ''}`) } else odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('the numbers are in the record (a plain 0, 1 or 2 is not looked at)')
   const said = (r?.pulse.you ?? []).map(y => y.text).filter(t => plain(t)), quotes = plan.scenes.filter(s => s.asked)
   if (said.length) look.push(...quotes.map(s => misquoted(s, said)).filter(Boolean)); else if (quotes.length) look.push(`${r ? 'the record holds no messages' : 'no record stands behind this film'}, so nobody checked that these words were said: ${quotes.map(s => `scene ${s.n} "${s.asked.text}"`).join(', ')}`)
   const soft = new Set()
