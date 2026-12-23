@@ -71,7 +71,7 @@ const TIMES = {
   team: s => ({need: Math.max(4.6, says(s) + 1.5), marks: (n, b) => ({draw: [half(.4 * b), n - half(1.4 * b)]})}),
   road: s => ({need: Math.max(7.6, says(s) + 2.5), marks: (n, b) => ({lanes: [half(.22 * n)], fog: [half(.5 * n)], next: [half(.74 * n)]})}),
   // With pictures: each option alone on the screen, as long as its words need, then all of them together.
-  choices: s => { const seen = s.options.some(o => o.media), each = s.options.map(o => seen ? Math.max(2.4, .5 + words(o.title + ' ' + (o.line ?? '')) / 4.2) : .5 + words(o.title + ' ' + (o.line ?? '')) / 4.5), all = each.reduce((a, v) => a + v, 0), hold = seen ? 3.2 : 1.5
+  choices: s => { const seen = s.options.some(o => o.media), each = s.options.map(o => seen ? Math.max(2.4, .5 + words(o.title + ' ' + (o.line ?? '')) / 4.2) : .5 + words(o.title + ' ' + (o.line ?? '')) / 4.5), all = each.reduce((a, v) => a + v, 0), hold = seen ? 3.2 : s.options.some(o => o.pick) ? 3 : 1.5
     return {need: read(s.say[0], seen ? .2 : .3) + all + hold + (seen ? 0 : .3), marks: (n, b) => {
       const from = half(read(s.say[0], seen ? 0 : .1) * b), end = n - half(hold * b); let at = 0
       return {steps: seen ? each.map(v => { const p = half(from + (end - from) * at / all); at += v; return p }) : spread(s.options.length, from, end), pick: [seen ? end + half(1.2 * b) : end], ...(seen ? {board: [end]} : {})} }} },

@@ -69,6 +69,18 @@ describe('the plan', () => {
     assert.equal(m.steps.length, 3); m.steps.forEach((v, i) => assert.ok((m.steps[i + 1] ?? m.board[0]) - v >= 1.9, `option ${i + 1} stands too short`)); assert.ok(s.d - m.board[0] >= 2.5); assert.ok(m.pick[0] > m.board[0]); assert.equal(s.look.length, 4)
     assert.equal(plan({scenes: [{type: 'choices', options: o.map(({title, line}) => ({title, line}))}]}, song).scenes[0].marks.board, undefined, 'without pictures they are rows')
   })
+  test('the advice stands long enough to be read', () => {
+    const o = ['Let it run', 'Give it 30 minutes', 'Wrap up now'].map((title, i) => ({title, line: 'What you get for it.', ...(i === 1 ? {pick: true} : {})})), s = plan({scenes: [{type: 'choices', options: o, say: 'Your call.'}]}, song).scenes[0]
+    assert.ok(s.d - s.marks.pick[0] >= 2.5, `${s.d - s.marks.pick[0]} s`)
+  })
+  test('the name of a helper is as large as its place allows', async () => {
+    globalThis.OffscreenCanvas ??= class { getContext() { return {} } }  // the kit makes one when it is loaded, and this needs none
+    const {nameAt} = await engine('scenes.mjs')
+    for (const wide of [1, 7, 12, 25]) for (let bar = 0; bar <= 620; bar += 10) {
+      const n = nameAt(wide, bar, 620 - bar, 44), what = `${wide} wide, a bar of ${bar}: ${JSON.stringify(n)}`; assert.ok(n.size >= 30 && n.size <= 46, what)
+      if (n.inside) assert.ok(n.size * wide <= bar - 90 + 1e-6, what); else assert.ok(n.size === 30 || n.size * wide <= 620 - bar - 34 + 1e-6, what)
+    }
+  })
   test('a ring gets a second of its own', () => { const d = spot => plan({scenes: [{type: 'wipe', before: 'a', after: {id: 'b', spot}, say: 'Now *green*'}]}, song).scenes[0].d; assert.ok(d([.5, .5]) > d()) })
   test('every scene type has a line in the guide', () => { const guide = readFileSync(join(SKILL, 'references/film-json.md'), 'utf8'); for (const k of Object.keys(SCENES)) assert.ok(guide.includes(`"type": "${k}"`), k) })
 })
@@ -137,6 +149,7 @@ describe('the checks', () => {
     assert.match(see([{type: 'words', say: 'All good'}, end]), /1 open point and the film names none.*real phone/); assert.match(see([{type: 'words', say: 'All good'}, open]), /where to find the result/)
     const so = {asOf: new Date().toISOString()}, road = {type: 'road', now: so.asOf, low: 5, high: 9, say: 'Soon'}; assert.match(see([{type: 'show', media: 'a1', say: 'New'}, open, road], so), /a1 is from "Bell", still at work/); assert.equal(see([{type: 'show', media: 'a1', tag: 'Being built', say: 'New'}, {type: 'show', media: 'a2', say: 'Old'}, open, road], so), '')
     assert.match(look([{type: 'hunt', suspects: [{text: 'x', verdict: 'cause'}], say: 'Why'}]), /one suspect/)
+    r.pulse.run = {state: 'done', stopped: 'usage limit'}; assert.match(see([open, end]), /broke off \(usage limit\) and the film does not say so/); assert.equal(see([open, {type: 'words', say: 'Then the plan *ran out*'}, end]), '')
   })
   test('every string of a scene counts, also between stars and in a scene of its own', () => {
     const deny = {deny: ['umbrella corp', 'Zed']}, hit = scene => assert.match(look([scene], {}, deny), /1 word of your private list is in scene 1/, JSON.stringify(scene))
@@ -167,6 +180,11 @@ describe('the checks', () => {
   test('a quote is whole words out of one message', () => {
     const r = {front: {}, pulse: {you: [{t: at(0), text: 'Unsafe to release today, so wait.'}, {t: at(9), text: "It is not ready yet. Don't ship it, and make the bell louder."}]}, events: {}, media: {}}, see = text => { const f = {scenes: [{type: 'words', asked: {text, who: 'Kim'}, say: 'Done'}], media: {}}; return words_(f, plan(f, null), r).look.join('\n') }
     assert.match(see('safe to release today'), /not Kim's exact words/); assert.match(see('so wait … ready yet'), /not in one message/); assert.match(see('ready yet'), /wrote "not".*opposite/); assert.match(see('ship it'), /wrote "don t"/); assert.equal(see('Unsafe to release today'), ''); assert.equal(see('make the bell louder'), '')
+  })
+  test('the ends of a range may be said as times of day, also rounded', () => {
+    const now = '2026-11-20T09:07:40Z', r = {front: {}, pulse: {asOf: now, pace: {low: 50, high: 120}}, events: {}, media: {}}, see = (say, more = [], record = r) => { const f = {asOf: now, zone: 600, scenes: [...more, {type: 'words', say}], media: {}}; return words_(f, plan(f, null), record).look.filter(l => /not in the record|nobody checked its numbers/.test(l)).join('\n') }
+    for (const say of ['Guess: 19:57 to 21:07', 'Between 8 and 9 pm', 'Between 8 pm and 9:10 pm']) assert.equal(see(say), '', say)
+    assert.match(see('Done by 10 pm'), /10 pm/); assert.equal(see('Done by 10 pm', [{type: 'road', now, low: 50, high: 172, say: 'Soon'}]), '', 'the road of this film says so'); assert.match(see('Done by 9 pm', [], null), /9 pm/)
   })
   test('a number needs the record, a time stamp is no number', () => {
     const r = {front: {asOf: '2026-11-20T09:36:47Z', blocks: [{items: [{from: 24, to: 27}]}], note: 'It took 20.83 s and 1,204 tries, id 5e1f0c2a-77aa-4474-8b3d-9c0de1f2a3b4.'}, pulse: {asOf: at(130), run: {start: at(0)}}, events: {}, media: {}}, see = (...scenes) => { const f = {zone: 600, scenes, media: {}}; return words_(f, plan(f, null), r).look.join('\n') }
@@ -277,6 +295,12 @@ describe('the pictures', {skip: !(FF && CHROME) && 'needs ffmpeg and a Chrome'},
   test('"frame" on a scene holds for all its pictures', () => {
     const f = join(tmp, 'framed'), draw = frame => { mkdirSync(f, {recursive: true}); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', music: false, look: {frame: 'full', mode: 'dark'}, hero: 'a001', scenes: [{type: 'wipe', before: 'a001', after: 'a002', labels: ['', ''], beats: 12, ...(frame ? {frame} : {})}]})); film(['still', f, '--at', '5.5', '--scale', '0.25']); return mean(join(f, 'out/still-5.50.jpg')) }
     const full = draw(), card = draw('card'); assert.ok(card[0] < full[0] - 10, `a card leaves a dark edge: ${card} and ${full}`)
+  })
+  test('the names of the helpers stay on their side of the road', () => {
+    // The same road with short and with long names: right of "now", where the answer comes, nothing is different.
+    const f = join(tmp, 'road'), right = names => { mkdirSync(f, {recursive: true}); writeFileSync(join(f, 'film.json'), JSON.stringify({from: null, music: false, look: {mode: 'dark'}, scenes: [{type: 'road', start: at(0), now: at(60), low: 30, high: 90, say: 'Soon', lanes: names.map((name, i) => ({id: 'l' + i, name, since: at([10, 30, 44, 58][i])})), seconds: 8}]}))
+      film(['still', f, '--at', '3.9', '--scale', '0.25']); return ff(['-v', 'error', '-i', join(f, 'out/still-3.90.jpg'), '-vf', 'crop=iw*0.58:ih*0.5:iw*0.42:ih*0.18,format=gray', '-f', 'rawvideo', '-'], {raw: true}) }
+    const a = right(['A', 'B', 'C', 'D']), b = right(['Smooth loading', 'Smooth loading', 'A review of the form', 'Second language']); assert.equal(a.length, b.length); assert.ok(a.every((v, i) => Math.abs(v - b[i]) < 24), `${Math.max(...a.map((v, i) => Math.abs(v - b[i])))} brighter`)
   })
   test('the scene in the guide for own scenes works', () => {
     const f = join(tmp, 'own'), code = /```js\n([\s\S]*?)```/.exec(readFileSync(join(SKILL, 'references/own-scenes.md'), 'utf8'))[1], line = JSON.parse(/^\/\/ (\{.*\})$/m.exec(code)[1]); mkdirSync(f); writeFileSync(join(f, 'scenes.mjs'), code); writeFileSync(join(f, 'film.json'), JSON.stringify({from: null, own: 'scenes.mjs', scenes: [line]})); film(['still', f, '--at', '1.5', '--scale', '0.25']); assert.ok(statSync(join(f, 'out/still-1.50.jpg')).size > 3000)

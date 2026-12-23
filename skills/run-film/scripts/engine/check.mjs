@@ -71,8 +71,11 @@ const drawn = s => (s.type === 'count' ? s.items.flatMap(i => [i.from, i.to, i.o
 // name. "Build 820 ms" is one.
 const FREE = /^(file|url|when|until|nowText|asked(\..*)?)$/, LINES = /^(before|after)$/, LABEL = /(?:^|\.)(?:labels?|name|group|tag|title|x)$/
 const NAMED = /\b(?:version|ver|v|round|day|week|part|step|level|stage|phase|build|beta|alpha|rc|try|take|draft|attempt|idea|option|variant|model|no|nr|number|page|scene|sketch|design|prototype|iteration|release)[\s.#-]*$/i
+// A range is two times of day as well, and a loose guess may round them: "between 8 and 9 pm".
+const guessed = (a, zone) => [a.low, a.high].flatMap(m => { const at = Date.parse(a.now) / 60000 + m + zone; return [Math.floor(at), ...[1, 5, 10, 15, 30, 60].map(step => Math.round(at / step) * step)] }).map(q => (q % 1440 + 1440) % 1440)
 function unproven(film, r, scenes) {
-  const {known, minutes} = stated(r ?? {front: {}, pulse: {}, events: {}}, film.zone ?? 0), odd = new Set()
+  const zone = film.zone ?? 0, {known, minutes} = stated(r ?? {front: {}, pulse: {}, events: {}}, zone), odd = new Set()
+  for (const a of [r && ahead(r), ...scenes.map(([s]) => s.type === 'road' && s)]) if (a) for (const q of guessed(a, zone)) { minutes.add(q); if (q % 60 === 0) known.add(q / 60).add(q / 60 % 12 || 12) }
   for (const [s, all] of scenes) {
     for (const [v, name, unit] of drawn(s)) if (!small(v, unit) && !known.has(v)) odd.add(`scene ${s.n}: ${v}${name ? ` for "${name}"` : ''}`)
     for (const [way, text] of all) if (!FREE.test(way) && !(s.type === 'code' && LINES.test(way)) && !text.replace(STAMP, '').match(/^$/)) {
@@ -151,6 +154,7 @@ export function words_(film, plan, r, {deny = [], folder} = {}) {
     if (film.asOf) for (const s of plan.scenes) if (!s.tag && !s.labels && s.type !== 'choices') { const open = [...new Set(mediaOf(s).filter(m => busy.has(r.media[m.id]?.lane)).map(m => `${m.id} is from "${busy.get(r.media[m.id].lane)}"`))]; if (open.length) look.push(`scene ${s.n}: ${open.join(', ')}, still at work. Say where the viewer finds it: "tag": "Being built", "In the beta" or "Public"`) }
     const left = (r.front.blocks ?? []).filter(b => b.type === 'open').flatMap(b => b.items ?? []).filter(i => i.kind !== 'next'), told = plan.scenes.some(s => s.type === 'list' && s.items.some(i => ['fail', 'risk', 'ask', 'unknown'].includes(i.kind)) || left.some(i => list(s.say).concat(s.fix ?? [], s.suspects?.map(q => q.text) ?? []).some(t => plain(i.text).includes(plain(t)) && plain(t).length > 12)))
     if (left.length && !told) look.push(`the record has ${left.length} open point${left.length > 1 ? 's' : ''} and the film names none. The first: "${words(left[0].text) > 24 ? left[0].text.split(/\s+/).slice(0, 24).join(' ') + ' …' : left[0].text}"`)
+    const broke = r.pulse.run?.stopped; if (broke && !scenes.some(([, all]) => all.some(([, text]) => /\b(?:stop|broke|cut short|limit|ran out|unfinished|not finished)/i.test(text)))) look.push(`the run broke off (${broke}) and the film does not say so`)
     const link = r.front.hero?.links?.[0]?.url; if (!film.asOf && link && !plan.scenes.some(s => s.url)) look.push(`the film does not say where to find the result: put "url" on the last scene (${link})`)
   }
   for (const s of plan.scenes) if (s.type === 'hunt' && s.suspects.length < 2) look.push(`scene ${s.n}: a hunt with one suspect is only a sentence. Draw how one thing led to the next with "flow", or say it in "words"`)
