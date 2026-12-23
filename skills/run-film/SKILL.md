@@ -14,7 +14,7 @@ One minute, with sound, that somebody who was not there understands on a phone. 
 
 A script does the timing, layout, motion, music, effects, loudness and checks. You do what it cannot: choose the turns that matter, say each in a dozen words, and pick pictures that prove them. Needs Node 20, ffmpeg with ffprobe, and any Chrome, Chromium or Edge. Nothing to install. Every `FILM` command works offline and asks no model.
 
-Resolve `SKILL_DIR` to this folder and write `FILM` for `node "$SKILL_DIR/scripts/film.mjs"`.
+Resolve `SKILL_DIR` to this folder and write `FILM` for `node "$SKILL_DIR/scripts/film.mjs"`. Is there a `references/local.md` in it? Read that first: the owner's own taste and rules.
 
 ## 1. Have a record
 
