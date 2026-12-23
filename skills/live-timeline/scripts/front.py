@@ -129,7 +129,7 @@ def strings(least, most, limit):
         else [f"{path}: a list of {least} to {most} texts, {limit} characters each at most"]
 
 
-HERO = {"media": pics(0, 7), "headline": text(110), "lede": text(420),
+HERO = {"name": text(40), "media": pics(0, 7), "headline": text(110), "lede": text(420),
         "facts": rows(0, 5, value=value(True), label=text(60, True), **{"from": value()}), "links": rows(0, 5, label=text(40, True), url=link)}
 WAY = {"get": text(260), "skip": text(260), "cost": text(260), "say": text(900), "minutes": number}
 OUTLOOK = {"phase": one(*PHASES), "low": number, "high": number, "at": when, "why": text(420), "heading": text(300), "advice": one("run", "box", "wrap", "steer"),
@@ -367,7 +367,7 @@ def show(front=None):
     f = load() if front is None else front
     h, o = f.get("hero") or {}, f.get("outlook") or {}
     out = [f"as of {f.get('asOf', 'never')}, by {f.get('by', 'nobody')}; work: {', '.join(f.get('lenses') or []) or 'not set'}",
-           f"hero: {h.get('headline', '(none)')} | {h.get('lede', '')} | media {h.get('media')} | facts " + "; ".join(f"{x.get('from', '')}→{x['value']} {x['label']}" if x.get("from") else f"{x['value']} {x['label']}" for x in h.get("facts") or []),
+           f"hero: {h.get('name', '(no name)')} | {h.get('headline', '(none)')} | {h.get('lede', '')} | media {h.get('media')} | facts " + "; ".join(f"{x.get('from', '')}→{x['value']} {x['label']}" if x.get("from") else f"{x['value']} {x['label']}" for x in h.get("facts") or []),
            f"outlook: {o.get('phase', '-')} {o.get('low', '')}-{o.get('high', '')} min; {o.get('why', '')} | heading: {o.get('heading', '')} | left: "
            + "; ".join(f"[{x.get('state', 'next')}] {x['text']}" for x in o.get("left") or [])]
     for c in f.get("calls") or []:

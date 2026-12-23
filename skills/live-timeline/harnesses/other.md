@@ -17,4 +17,4 @@ The page does not care where the story comes from. Take the first of these that 
 
 `{image}` becomes the path of the contact sheet; leave it out for a model that cannot see, and it will choose pictures by their captions. Without any command, `live/tell.py --print scout` and `--apply scout FILE` work with whatever agent you have.
 
-**Which models are good enough?** The scout must follow a JSON format and tell a decision from routine; the teller must see pictures and write plainly. Haiku 5.5 and Luna 6, and Sonnet 5.6 and Sol 6.2 at low effort, did both on a 13-hour run. Try yours on a finished run first: `live/tell.py --deep` and look at the page.
+**Which models are good enough?** The scout must follow a JSON format and tell a decision from routine; the teller must see pictures and write plainly. On a 13-hour run Haiku 5.5 at low effort and Luna 6 at medium did well as scouts (Luna at low effort left out half of the run), and Sonnet 5.6 and Sol 6.2 at low effort as tellers. Try yours on a finished run first: `live/tell.py --deep`, then look at the page.

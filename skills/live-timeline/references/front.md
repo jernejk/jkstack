@@ -17,7 +17,7 @@ Media are ids of backed-up files (`python3 live/vault.py`, for example `a012`). 
 
 ```json
 {"lenses": ["bug", "interface"],
- "hero": {"media": ["a109", "a106"], "headline": "Kitebell is live: one bell, two games, and a trailer",
+ "hero": {"name": "Kitebell", "media": ["a109", "a106"], "headline": "Kitebell is live: one bell, two games, and a trailer",
   "lede": "Two to four sentences: what is different for the owner, then the one thing that went wrong or is still open.",
   "facts": [{"value": 27, "from": 24, "label": "roofs the expert bot can clear"}], "links": [{"label": "Play the beta", "url": "https://…"}]},
  "outlook": {"phase": "building", "low": 120, "high": 540, "why": "What the range rests on.", "heading": "a second beta with all three levels finished.",
@@ -29,6 +29,7 @@ Media are ids of backed-up files (`python3 live/vault.py`, for example `a012`). 
  "blocks": [], "order": ["calls", "notes", "boot"], "remove": ["old-block"]}
 ```
 
+- `hero.name`: what the work is called, four words at most: the product, the project or the bug. The run's title is often only how somebody asked for it, misheard words included.
 - `hero.media`: the best thing to look at first, 1 to 7 ids. A clip beats a picture, one picture beats a contact sheet. The newest good one while it runs, the trailer or before-and-after at the end.
 - `hero.headline` ≤ 110 characters, `lede` ≤ 420. While it runs: what can be used now, and what is still being made. At the end: the result.
 - `hero.facts`: 3 to 5. Use `from` whenever there is a before.

@@ -13,7 +13,7 @@ Three parts, so that a day-long run costs little:
 |---|---|---|
 | Recorder | Reads the harness's transcript, backs up every picture, clip and sound before something deletes it, estimates the time left | no tokens |
 | Scout | A small model reads what is new and keeps the moments that matter | about 5k tokens per pass |
-| Teller | A better model redraws the page, only when the scout says there is something to see | about 15k tokens per redraw |
+| Teller | A better model redraws the page, only when the scout says there is something to see | about 25k tokens the first time, less for a redraw |
 
 Resolve `SKILL_DIR` to this folder. Everything the run needs is copied into the run folder, so it keeps working without the skill.
 

@@ -1930,9 +1930,10 @@ function show(next) {
     return;
   }
   if (data.run.tz) setTz(data.run.tz);
+  if (extra.front?.hero?.name) data.run.title = String(extra.front.hero.name); // what the work is called, instead of the thread's first words
   const first = !state.R;
   state.R = next || prepare(data);
-  document.title = data.run.title;
+  document.title = state.R.run.title;
   if (first) {
     state.view = MODES[ls.get('mode')] ? ls.get('mode') : MODES.overview ? 'overview' : data.run.done ? 'story' : 'live';
     renderShell();

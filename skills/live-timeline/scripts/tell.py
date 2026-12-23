@@ -40,7 +40,7 @@ import vault  # noqa: E402
 KEEPER = HERE / "keeper"
 STATE = KEEPER / "tell.json"
 PRESETS = {"haiku": ("claude", "claude-haiku-5-5", "low"), "sonnet": ("claude", "claude-sonnet-5-6", "low"), "opus": ("claude", "claude-opus-5-6", "medium"),
-           "luna": ("codex", "gpt-6-luna", "low"), "sol": ("codex", "gpt-6.2-sol", "low"), "astra": ("codex", "gpt-6.3-astra", "medium")}
+           "luna": ("codex", "gpt-6-luna", "medium"), "sol": ("codex", "gpt-6.2-sol", "low"), "astra": ("codex", "gpt-6.3-astra", "medium")}
 OWN = {"claude": ("haiku", "sonnet"), "codex": ("luna", "sol")}
 LENSES = ("game", "interface", "feature", "bug", "performance", "architecture", "research", "ops", "media", "writing")
 BEATS = ("decision", "success", "breakthrough", "fail", "review", "update")
@@ -84,6 +84,7 @@ Answer with one JSON object and nothing else: the patch. When the page is still 
 """
 
 FIRST = "There is no page yet. Write all of it: hero, outlook, a call for every message of the owner, four to eight blocks, captions for the pictures you use, order."
+NAMELESS = "The hero has no \"name\" yet: add what the work itself is called, a word or three."
 AGAIN = ("Patch the page: what is new since the last telling (marked *), what is no longer true, and what can now be shown better. Merge by id and leave out whatever stays the same. "
          "Always look at the outlook again while the work runs. Add, replace or remove a block when the story changed.")
 LAST = ("The work is finished and this is the last telling, so the page has to stand on its own. Send every part that should change: a hero with the result, a call for every message of the owner "
@@ -246,7 +247,7 @@ def cut(rows, limit):
     return [x for x in out if x]
 
 
-def scout_prompt(chunk, s, story, limit, most):
+def scout_prompt(chunk, s, story, limit, most, again=False):
     lenses = front.load().get("lenses") or []
     beats = [e for e in story["events"] if e.get("kind") not in ("start", "nudge")][-10:]
     lines = [f"Work: {story['run'].get('title')}. Started {local(s['run']['start'])}, now {local(s['last'])}." + (f" Kind of work so far: {', '.join(lenses)}." if lenses else ""),
@@ -256,7 +257,11 @@ def scout_prompt(chunk, s, story, limit, most):
         lines.append("You wrote last: " + "; ".join(e["title"] for e in beats) + ".")
     span = (datetime.fromisoformat(chunk[-1]["t"]) - datetime.fromisoformat(chunk[0]["t"])).total_seconds() / 60
     lines.append(f"This part covers {record.pace.dur(span)}. At most {most} beats and {'three chapters' if limit > CHUNK or not story['chapters'] else 'one chapter'}"
-                 + (f"; so much work at once usually holds {most // 2} or more beats." if span > 60 else "."))
+                 + (f"; so much work at once usually holds {most // 2} or more beats." if span > 60 or len(chunk) > 25 else "."))
+    if again:
+        done = sum(1 for r in chunk if r["k"] == "end")
+        lines.append(f"You just answered that nothing here matters, but it holds {len(chunk)} lines{f', {done} of them results of helpers' if done else ''}. "
+                     f"Name the {max(2, most // 2)} moments without which the rest of the story makes no sense: what was chosen, what first worked, what a review found.")
     return "\n".join(lines) + "\n\n<record>\n" + record.digest(chunk, limit) + "\n</record>"
 
 
@@ -428,6 +433,8 @@ def teller_prompt(s, pulse, t, rows, deep):
     if twins:
         lines.append("The same view before and after, ready for a compare block or a call: " + ", ".join(f"{a} {b}" for a, b in twins) + ".")
     lines += ["</files>", "<page>", "nothing yet" if first else json.dumps(lean(page), ensure_ascii=False, separators=(",", ":")), "</page>", {"first": FIRST, "again": AGAIN, "last": LAST}[mode]]
+    if not first and not (page.get("hero") or {}).get("name"):
+        lines.append(NAMELESS)
     return system, "\n".join(lines), [sheet] if grid else [], [i for row in grid for i in row], mode
 
 
@@ -505,7 +512,10 @@ class Pass:
         notes = []
         for chunk, limit in self.pieces(rows):
             most = 4 + min(len(record.digest(chunk, limit)), limit) // 3500
-            got = ask(self.scout, "scout", SCOUT, scout_prompt(chunk, self.s, load(HERE / "events.json", {}), limit, most), [], self.book["calls"])
+            for again in (False, True):  # a small model sometimes waves a whole hour through: ask once more, and only then
+                got = ask(self.scout, "scout", SCOUT, scout_prompt(chunk, self.s, load(HERE / "events.json", {}), limit, most, again), [], self.book["calls"])
+                if len(chunk) <= 20 or (isinstance(got, dict) and got.get("beats")):
+                    break
             n = self.heard(got, chunk, most)
             self.save()
             c = self.book["calls"][-1]

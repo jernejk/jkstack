@@ -355,6 +355,15 @@ class RunPage(unittest.TestCase):
         (self.base / "scout.json").write_text(json.dumps({"beats": [], "show": {"yes": False}}))
         self.assertIn("0 beats", self.live(work, "tell.py", "--no-record").stdout)
 
+    def test_a_long_stretch_that_comes_back_empty_is_asked_once_more(self):
+        said = [{"parentUuid": None, "type": "assistant", "uuid": f"m{i}", "timestamp": at(30 + i), "message": {"role": "assistant", "model": "claude-opus-5-6", "content": [{"type": "text", "text": f"Step {i}: the page got a little better in a way that is worth a line here."}]}} for i in range(26)]
+        work, _ = self.init("claude:" + str(self.claude(said)))
+        self.model(work, {"beats": [], "show": {"yes": False}}, {})
+        self.assertGreater(len(self.signals(work)), 20)
+        self.assertIn("0 beats", self.live(work, "tell.py").stdout)
+        self.assertEqual(self.asked(), ["scout", "scout"], "twice, not for ever")
+        self.assertIn("You just answered that nothing here matters", (self.base / "asked.txt").read_text(encoding="utf-8"))
+
     def test_the_daily_limit_stops_the_models_not_the_recording(self):
         work, _ = self.init("claude:" + str(self.claude()))
         self.model(work, {"beats": [], "show": {"yes": False}}, {}, maxTokensPerDay=1)
