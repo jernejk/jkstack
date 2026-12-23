@@ -348,9 +348,9 @@ class RunPage(unittest.TestCase):
 
     def test_a_denied_word_is_found_however_it_is_written(self):
         split = "C\u030c"  # a C and its accent as two characters, as macOS writes a file name
-        (self.base / "clients" / f"{split}mrlj 2").mkdir(parents=True)
+        (self.base / "clients" / f"{split}mrlj™ 2").mkdir(parents=True)
         deny = self.base / "deny.txt"
-        deny.write_text("\ufeff# mine\n- acme\n\u200b\n---\n-\n* žlahta®\n• old  bank\n\n", encoding="utf-8")  # a list as people write it
+        deny.write_text("\ufeff# mine\n- acme\n\u200b\n---\n-\n* žlahta®\n• old™  bank\n\n", encoding="utf-8")  # a list as people write it
         path = self.claude()
         texts = ("Deploy acme_portal tonight", "Ask the a\u200bcme people", f"{split}mrlj asked for it", "ČMRLJ and ČmrljPortal", "See https://example.org/%C4%8Cmrlj/plan for it", "See https://example.org/%61cme/plan",
                  "**acme**_and_žlahta", "Žlahta wants it", "**acme**", "Rename snake_case_name and 2*3*4, **please**", "An acmeist poem", "For ac\u2066me\u2069 - step by step", "The a\u3164c\U000e0061me --- plan",
@@ -601,6 +601,15 @@ class RunPage(unittest.TestCase):
         media = {i["id"]: i for i in self.load(work, "media.json")["items"]}
         self.assertEqual((media["a001"].get("mate"), media["a002"].get("mate")), ("a002", "a001"))
         self.assertTrue((work / media["a001"]["thumb"]).is_file())
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_clip_that_says_nothing_about_its_length_is_measured(self):
+        clip = self.base / "shop/captures/canvas.webm"  # written to a pipe, as a browser records one
+        done = subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "matroska", "pipe:1"], capture_output=True, check=True)
+        clip.parent.mkdir(parents=True, exist_ok=True)
+        clip.write_bytes(done.stdout)
+        found = self.inside(self.init("claude:" + str(self.claude()))[0], f"import vault\nfrom pathlib import Path\nprint(vault.probe(Path({str(clip)!r}), 'video')['sec'])").stdout
+        self.assertAlmostEqual(float(found), 4, delta=.1)
 
     # --- the Overview
 

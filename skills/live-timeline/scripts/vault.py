@@ -107,6 +107,12 @@ def tool(name):
     return shutil.which(name)
 
 
+def last_packet(path):
+    """The length of a clip that says nothing about it, as those that a browser records."""
+    run = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=pts_time", "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=60)
+    return max((float(x) for x in re.findall(r"^\d+\.\d+", run.stdout, re.M)), default=0)
+
+
 def probe(path, kind):
     """Size and length, when ffprobe is installed."""
     if not tool("ffprobe"):
@@ -122,7 +128,7 @@ def probe(path, kind):
     if video:
         out.update(w=video.get("width"), h=video.get("height"), codec=video.get("codec_name"))
     if kind != "image":
-        out["sec"] = round(float(data.get("format", {}).get("duration") or 0), 2)
+        out["sec"] = round(float(data.get("format", {}).get("duration") or 0) or last_packet(path), 2)
         out["sound"] = any(s.get("codec_type") == "audio" for s in streams)
     return {k: v for k, v in out.items() if v is not None}
 

@@ -48,11 +48,13 @@ export function ff(list, {bin = FFMPEG, input, raw} = {}) {
   return raw ? r.stdout : (r.stdout || '') + (bin === FFMPEG ? r.stderr : '')
 }
 export function probe(file) {
-  const j = JSON.parse(ff(['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], {bin: FFPROBE})), v = j.streams.find(s => s.codec_type === 'video' && s.disposition?.attached_pic !== 1), a = j.streams.find(s => s.codec_type === 'audio'), sec = Number(j.format.duration) || 0
+  const j = JSON.parse(ff(['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file], {bin: FFPROBE})), v = j.streams.find(s => s.codec_type === 'video' && s.disposition?.attached_pic !== 1), a = j.streams.find(s => s.codec_type === 'audio'), still = !v || /^(png|mjpeg|webp|bmp|tiff|jpegxl)$/.test(v.codec_name)
+  // A clip that a browser recorded says nothing about its length. Then its last packet tells.
+  const sec = Number(j.format.duration) || (still && !a ? 0 : ff(['-v', 'error', '-show_entries', 'packet=pts_time,duration_time', '-of', 'csv=p=0', file], {bin: FFPROBE}).split('\n').reduce((most, l) => Math.max(most, l.split(',').reduce((t, x) => t + (Number(x) || 0), 0)), 0))
   // A recording that writes a picture only when something moves says little with its average. Then the clock is the one its pictures were taken by.
-  const rate = q => { const [n, d] = String(q ?? '').split('/').map(Number); return n > 0 && d > 0 ? n / d : 0 }, mean = rate(v?.avg_frame_rate), own = rate(v?.r_frame_rate), gaps = own > mean * 1.02, fps = gaps ? Math.max(mean, Math.min(60, own)) : mean
+  const rate = q => { const [n, d] = String(q ?? '').split('/').map(Number); return n > 0 && d > 0 ? n / d : 0 }, own = rate(v?.r_frame_rate), mean = rate(v?.avg_frame_rate) > 240 ? 0 : rate(v?.avg_frame_rate), gaps = own > mean * 1.02, fps = gaps ? Math.max(mean, Math.min(60, own)) : mean
   const turn = Math.abs(Number(v?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? v?.tags?.rotate ?? 0)) % 180 === 90
-  const moving = v && sec > .15 && mean > 0 && !/^(png|mjpeg|webp|bmp|tiff|jpegxl)$/.test(v.codec_name) || v?.codec_name === 'gif' && sec > .15
+  const moving = !still && sec > .15 && fps > 0
   return {kind: moving ? 'video' : v ? 'image' : 'audio', ...(v ? {w: turn ? v.height : v.width, h: turn ? v.width : v.height} : {}), ...(moving ? {fps: Math.round(fps * 1000) / 1000, count: Math.max(1, !gaps && Number(v.nb_frames) || Math.floor(sec * fps))} : {}), ...(moving || !v ? {sec: Math.round(sec * 100) / 100, sound: !!a} : {})}
 }
 

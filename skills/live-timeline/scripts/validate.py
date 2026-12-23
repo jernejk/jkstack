@@ -143,7 +143,7 @@ def deny_terms(cfg):
     words, phrases, path = set(), set(), ""
 
     def take(line, phrase=False):
-        term = " ".join(BULLET.sub("", seen(line.rstrip(" ™®©℠")).strip(), 1).split()).lower()  # "Acme™" on the list is the name Acme
+        term = " ".join(BULLET.sub("", seen(re.sub("[™®©℠]", " ", line)).strip(), 1).split()).lower()  # "Acme™ Shop" on the list is the name Acme Shop
         if term.strip("-*+•–—_=#.| "):  # a line that only divides the list is no word
             (phrases if phrase or " " in term else words).add(term)
     for p in deny.get("phrases", []):
@@ -151,7 +151,7 @@ def deny_terms(cfg):
     try:
         for path in deny.get("wordsFromDirs", []):
             for n in [p.name for p in Path(path).expanduser().iterdir() if p.is_dir()]:
-                words |= {w.lower() for w in re.findall(r"[^\W\d_]{4,}", seen(n)) if w.lower() not in GENERIC}
+                words |= {w.lower() for w in re.findall(r"[^\W\d_]{4,}", signed(n)) if w.lower() not in GENERIC}
         path = deny.get("wordsFile")
         for line in Path(path).expanduser().read_text(encoding="utf-8-sig").splitlines() if path else []:
             if not line.startswith("#"):

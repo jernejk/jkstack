@@ -124,9 +124,9 @@ export function denied(r, file) {
   if (file === true) throw new Stop('--words needs a file with one word or phrase per line')
   const d = r?.config?.deny ?? {}, home = f => resolve(r?.run ?? '.', String(f).replace(/^~(?=$|[\\/])/, homedir())), gone = (who, f, why = 'is not there') => new Stop(`${who} names ${f}, which ${why}. Nothing was made: without the list nobody knows what must stay out.`), RUN = '"deny" in live/keeper/config.json'
   const read = (f, who) => { if (!existsSync(f) || !statSync(f).isFile()) throw gone(who, f); let text; try { text = new TextDecoder('utf-8', {fatal: true}).decode(readFileSync(f)) } catch { throw gone(who, f, 'cannot be read as UTF-8 text') } return text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) }
-  const names = list(d.wordsFromDirs).map(home).flatMap(f => { if (!existsSync(f)) throw gone(RUN, f); return readdirSync(f, {withFileTypes: true}).filter(e => e.isDirectory()).flatMap(e => eye(e.name).match(/\p{L}{4,}/gu) ?? []) }).filter(w => !/^(group|holdings|trust|family|funds?|test|data)$/i.test(w))
-  // A list may be written with bullets, and a line that only divides it is no word. "Acme™" on the list is the name Acme.
-  const word = w => eye(String(w).replace(/^\s*[-*+•–]\s+/, '').replace(/[\s™®©℠]+$/, '')).trim()
+  const names = list(d.wordsFromDirs).map(home).flatMap(f => { if (!existsSync(f)) throw gone(RUN, f); return readdirSync(f, {withFileTypes: true}).filter(e => e.isDirectory()).flatMap(e => eye(apart(e.name)).match(/\p{L}{4,}/gu) ?? []) }).filter(w => !/^(group|holdings|trust|family|funds?|test|data)$/i.test(w))
+  // A list may be written with bullets, and a line that only divides it is no word. "Acme™ Shop" on the list is the name Acme Shop.
+  const word = w => eye(String(w).replace(/^\s*[-*+•–]\s+/, '').replace(/[™®©℠]/g, ' ')).trim()
   return [...new Set([...(file ? read(resolve(file), '--words') : []), ...(d.wordsFile ? read(home(d.wordsFile), RUN) : []), ...names, ...list(d.phrases)].map(word))].filter(w => /[^-+•–—_=#.\s]/.test(w))
 }
 
