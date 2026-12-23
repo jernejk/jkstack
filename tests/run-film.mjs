@@ -291,6 +291,8 @@ describe('the pictures', {skip: !(FF && CHROME) && 'needs ffmpeg and a Chrome'},
   test('a film whose run is gone says that its private words were not read', () => {
     const f = join(tmp, 'orphan'), file = join(f, 'film.json'), list = join(tmp, 'own-words.txt'); film(['new', run, '--out', f]); writeFileSync(file, JSON.stringify({...json(file), from: '../nowhere'})); writeFileSync(list, 'mallory\n')
     assert.match(film(['plan', f]).stdout, /its list of private words was not read/); assert.doesNotMatch(film(['plan', f, '--words', list]).stdout, /was not read/)
+    const half = join(tmp, 'half a run'); mkdirSync(join(half, 'live'), {recursive: true}); copyFileSync(join(run, 'live/events.json'), join(half, 'live/events.json')); writeFileSync(file, JSON.stringify({...json(file), from: half}))
+    assert.match(film(['plan', f]).stdout, /this copy of the run is without its live\/keeper folder/)
   })
   test('a name with signs in it, a count without a start and a suspect nobody cleared are drawn', () => {
     const f = join(tmp, 'odd names'), list = join(tmp, 'nan.txt'); writeFileSync(list, 'NaN\n'); make(join(f, '50% #1.png'), '-f', 'lavfi', '-i', 'color=red:s=1280x720', '-frames:v', '1')
