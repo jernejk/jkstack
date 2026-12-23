@@ -4,7 +4,7 @@
 import {existsSync, mkdtempSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {AAC, ASSETS, ff, load, Stop, whole} from './tools.mjs'
+import {AAC, ASSETS, ff, hold, load, Stop, whole} from './tools.mjs'
 import {ref} from './plan.mjs'
 
 const SR = 48000, N = 8192, dB = x => 10 * Math.log10(x + 1e-20), amp = d => 10 ** (d / 20)
@@ -88,12 +88,12 @@ export function mix({film, plan, cues, song, folder, out, log = () => {}}) {
 
   const raw = Buffer.from(made.buffer), loud = Math.sqrt(sum(made.map(v => v * v)) / made.length); if (loud < 1e-6) { log('the film has no sound'); return null }
   // Encoding makes peaks a little higher, more so in dense music. So the peak is measured in the encoded sound, the one that people hear.
-  let lift = -14 - 20 * Math.log10(loud) - .7, top = -2, got; const trial = mkdtempSync(join(tmpdir(), 'run-film-sound-')), heardAs = join(trial, 'heard.m4a')
+  let lift = -14 - 20 * Math.log10(loud) - .7, top = -2, got; const trial = mkdtempSync(join(tmpdir(), 'run-film-sound-')), heardAs = join(trial, 'heard.m4a'), clear = () => rmSync(trial, {recursive: true, force: true}), free = hold(clear)
   try { whole(out, next => { for (let n = 0; n < 9; n++) {
     ff(['-v', 'error', '-y', '-f', 'f32le', '-ac', '2', '-ar', String(SR), '-i', 'pipe:0', '-af', `volume=${lift.toFixed(3)}dB,aresample=192000,alimiter=limit=${amp(top).toFixed(5)}:attack=1.5:release=80:level=disabled,aresample=48000`, '-map_metadata', '-1', '-c:a', 'pcm_s24le', next], {input: raw, raw: true})
     ff(['-v', 'error', '-y', '-i', next, ...AAC, heardAs]); got = measure(heardAs); const off = -14 - got.lufs, over = got.peak + 1.1; if (Math.abs(off) < .2 && over <= 0) break
     lift += off; if (over > 0) top -= over + .1
-  } }) } finally { rmSync(trial, {recursive: true, force: true}) }
+  } }) } finally { free(); clear() }
   return {file: out, effects: cues.length, ...got}
 }
 

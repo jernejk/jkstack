@@ -1,7 +1,7 @@
 // Hands out single pictures of a clip, by number, without writing them to disk.
 // A film plays forwards, so one ffmpeg per clip stays open and reads ahead a little. A jump opens a new one.
 import {spawn} from 'node:child_process'
-import {FFMPEG} from './tools.mjs'
+import {FFMPEG, hold} from './tools.mjs'
 
 const AHEAD = 24, END = Buffer.from([0xff, 0xd9])
 export class Reel {
@@ -11,7 +11,7 @@ export class Reel {
     // Every picture gets its number from an even clock, so a screen recording with gaps still plays at its own speed.
     const child = this.child = spawn(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-threads', '2', '-ss', Math.max(0, (n - .5) / this.fps).toFixed(5), '-i', this.file, '-an', '-vf', `fps=${this.fps}${this.wide ? ',scale=1920:-2' : ''}`,
       '-f', 'image2pipe', '-c:v', 'mjpeg', '-q:v', '2', '-pix_fmt', 'yuvj420p', '-strict', 'unofficial', 'pipe:1'], {stdio: ['ignore', 'pipe', 'pipe']})
-    this.err = ''; child.stderr.on('data', d => { this.err = (this.err + d).slice(-600) })
+    child.on('close', hold(() => child.kill('SIGKILL'))); this.err = ''; child.stderr.on('data', d => { this.err = (this.err + d).slice(-600) })
     child.stdout.on('data', d => { if (child === this.child) this.take(d) })
     child.on('error', () => { if (child === this.child) { this.over = true; this.wake?.() } }); child.on('close', () => { if (child === this.child) { this.over = true; this.wake?.() } })
   }

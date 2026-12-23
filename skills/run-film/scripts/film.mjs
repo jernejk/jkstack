@@ -27,7 +27,7 @@ The folder of a film holds film.json (yours), media.json and media/ (copied from
 
 import {existsSync, mkdirSync, renameSync, writeFileSync} from 'node:fs'
 import {basename, join, resolve} from 'node:path'
-import {AAC, args, ff, FFPROBE, load, probe, Stop, whole, within} from './engine/tools.mjs'
+import {AAC, args, ff, FFPROBE, load, probe, Stop, tidy, whole, within} from './engine/tools.mjs'
 import {cues, mediaOf, plan as timed, SCENES, DRAWN} from './engine/plan.mjs'
 import {ahead, draft, gather, record} from './engine/draft.mjs'
 import {beats, mix, music} from './engine/sound.mjs'
@@ -112,6 +112,7 @@ const commands = {
   },
   beats() { const file = resolve(target ?? ''); if (!existsSync(file)) throw new Stop('beats needs a sound file'); const b = beats(file); print(`about ${b.bpm} beats a minute, ${b.seconds.toFixed(1)} s\n"music": ${JSON.stringify({file: basename(file), grid: b.grid})}`) }
 }
+for (const [name, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) process.on(name, () => { tidy(); process.exit(code) })
 try {
   if (!command || command === 'help' || o.help) print(HELP); else if (!commands[command]) throw new Stop(`no command "${command}"\n\n${HELP}`); else await commands[command]()
 } catch (e) { console.error(e instanceof Stop ? e.message : e.stack ?? e); process.exitCode = 1 }

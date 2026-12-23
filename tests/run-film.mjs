@@ -5,13 +5,13 @@ import {after, before, describe, test} from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn, spawnSync} from 'node:child_process'
 import {createServer} from 'node:http'
-import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync} from 'node:fs'
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..'), SKILL = join(ROOT, 'skills/run-film'), CLI = join(SKILL, 'scripts/film.mjs'), engine = f => import(join(SKILL, 'scripts/engine', f))
-const {clock, cues, DRAWN, mediaOf, plan, SCENES, words} = await engine('plan.mjs'), {ahead, brief, draft, gather, lift, record: read, short} = await engine('draft.mjs'), {chrome, ff, probe} = await engine('tools.mjs'), {beats, heardIn, mix, music} = await engine('sound.mjs'), {words_} = await engine('check.mjs')
+const {clock, cues, DRAWN, mediaOf, plan, SCENES, words} = await engine('plan.mjs'), {ahead, brief, draft, gather, lift, record: read, short} = await engine('draft.mjs'), {chrome, ff, probe, whole} = await engine('tools.mjs'), {beats, heardIn, mix, music} = await engine('sound.mjs'), {words_} = await engine('check.mjs')
 const have = bin => spawnSync(bin, ['-version']).status === 0, FF = have('ffmpeg') && have('ffprobe'); let CHROME = true; try { chrome() } catch { CHROME = false }
 const film = (args, {ok = true, env} = {}) => { const r = spawnSync(process.execPath, [CLI, ...args.map(String)], {encoding: 'utf8', timeout: 240000, env: {...process.env, ...env}}); if (ok) assert.equal(r.status, 0, r.stdout + r.stderr); return r }
 const json = file => JSON.parse(readFileSync(file, 'utf8')), at = min => new Date(Date.parse('2026-11-20T09:00:00Z') + min * 60000).toISOString()
@@ -163,6 +163,10 @@ describe('what is bundled', () => {
     clip(1); const one = gather(film, f, null, {}); assert.equal(one.table['page.mp4'].sec, 1); assert.deepEqual(gather(film, f, null, one.table).table, one.table)
     clip(2); assert.equal(gather(film, f, null, one.table).table['page.mp4'].sec, 2)
   })
+  test('half files that a killed command left go after ten minutes, other files never', () => {
+    const f = join(tmp, 'halves'), put = (n, age) => { writeFileSync(join(f, n), 'x'); utimesSync(join(f, n), new Date(Date.now() - age * 6e4), new Date(Date.now() - age * 6e4)) }; mkdirSync(f); put('film.part-0123abcd.mp4', 30); put('film.part-89abcdef.mp4', 2); put('film.part-one.mp4', 900); put('film.part-0123abcd.jpg', 900); put('my film.part-0123abcd.mp4', 900)
+    whole(join(f, 'film.mp4'), next => writeFileSync(next, 'whole')); assert.deepEqual(readdirSync(f).sort(), ['film.mp4', 'film.part-0123abcd.jpg', 'film.part-89abcdef.mp4', 'film.part-one.mp4', 'my film.part-0123abcd.mp4']); assert.throws(() => whole(join(f, 'none/film.mp4'), next => writeFileSync(next, 'x')), /ENOENT/)
+  })
   test('a copy lands on nothing that was there before', {skip: !FF && 'needs ffmpeg'}, () => {
     const f = join(tmp, 'copies'), media = join(f, 'media'), film = {scenes: [{type: 'wipe', before: 'a001', after: 'a002'}]}, r = read(run), vault = join(run, 'live/vault/d1'); mkdirSync(media, {recursive: true})
     writeFileSync(join(media, 'a001.png'), 'a picture of my own'); writeFileSync(join(tmp, 'elsewhere.png'), 'somebody else'); symlinkSync(join(tmp, 'elsewhere.png'), join(media, 'a002.png'))
@@ -248,6 +252,14 @@ export async function box(g, s) { const all = await open; g.fill(all.length ? '#
     assert.deepEqual(readdirSync(out).filter(n => n.includes('.part-')), [], 'nothing half done is left')
     // A film that goes elsewhere leaves its neighbours alone.
     mkdirSync(join(tmp, 'desk')); writeFileSync(join(tmp, 'desk/safe.jpg'), 'mine'); film(['render', f, ...quick, '--out', join(tmp, 'desk/safe.mp4')]); assert.equal(readFileSync(join(tmp, 'desk/safe.jpg'), 'utf8'), 'mine'); assert.ok(existsSync(at_('safe.jpg'))); assert.equal(probe(join(tmp, 'desk/safe.mp4')).kind, 'video')
+  })
+  test('a render that is stopped takes its half film, its encoder and its browsers with it', {skip: process.platform === 'win32' && 'has no such signals'}, async () => {
+    const f = join(tmp, 'stopped'), out = join(f, 'out'), own = join(tmp, 'stopped-tmp'), wait = ms => new Promise(done => setTimeout(done, ms)), half = () => readdirSync(out).filter(n => n.includes('.part-'))
+    mkdirSync(out, {recursive: true}); mkdirSync(own); writeFileSync(join(out, 'film.mp4'), 'the film of before'); writeFileSync(join(f, 'film.json'), JSON.stringify({from: null, music: false, scenes: [{type: 'words', say: 'One long scene', seconds: 80}]}))
+    const child = spawn(process.execPath, [CLI, 'render', f, '--jobs', '2'], {stdio: 'ignore', env: {...process.env, TMPDIR: own}}), gone = new Promise(done => child.on('close', done)); for (let i = 0; i < 300 && !(half().length && statSync(join(out, half()[0])).size > 20000); i++) await wait(100)
+    assert.equal(half().length, 1, 'it was drawing'); assert.ok(readdirSync(own).some(n => n.startsWith('run-film-')), 'browsers were open'); child.kill('SIGTERM'); assert.equal(await gone, 143); await wait(1500)
+    assert.deepEqual(half(), []); assert.deepEqual(readdirSync(own).filter(n => n.startsWith('run-film-')), []); assert.equal(readFileSync(join(out, 'film.mp4'), 'utf8'), 'the film of before')
+    const left = spawnSync('ps', ['-axo', 'command'], {encoding: 'utf8'}).stdout.split('\n').filter(l => l.includes(own) || l.includes(out)); assert.deepEqual(left, [], 'nothing goes on working')
   })
   test('the whole film: picture, sound, poster and its own checks', () => {
     const f = join(tmp, 'whole'); mkdirSync(f); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', title: 'Quickfind', music: 'drive', scenes: [{type: 'open', media: 'a004', title: 'Quickfind', say: 'Search answers *while you type*'}, {type: 'listen', after: 'a005', say: 'One bell'}, {type: 'count', items: [{label: 'Time to answer', from: 820, to: 140, unit: 'ms'}], say: '*Six times* faster'}, {type: 'end', media: 'a002', title: 'Quickfind', url: 'example.com'}]}))

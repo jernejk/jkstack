@@ -51,7 +51,7 @@ FILM look <film folder>          # small and quick, with sound, to judge the pac
 FILM render <film folder>        # 1080p with poster, then it checks the finished file
 ```
 
-A render takes about as long as the film lasts. Wait for it in one call with a limit of five minutes. The film you had stays in place until the new one is whole.
+A render takes about as long as the film lasts. Wait for it in one call with a limit of five minutes. The film you had stays in place until the new one is whole, also when you stop it.
 
 Only the sound is wrong? `FILM sound <film folder> --into` mixes again and puts it into the finished film in seconds. It changes nothing when the scenes have another length by now; then render.
 

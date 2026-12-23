@@ -10,10 +10,17 @@ export const ENGINE = dirname(fileURLToPath(import.meta.url)), SKILL = resolve(E
 export const FFMPEG = process.env.FFMPEG || 'ffmpeg', FFPROBE = process.env.FFPROBE || 'ffprobe', AAC = ['-c:a', 'aac', '-b:a', '224k', '-ar', '48000']
 export const load = (file, fallback) => { try { return JSON.parse(readFileSync(file, 'utf8')) } catch (e) { if (fallback !== undefined && e.code === 'ENOENT') return fallback; throw new Error(`${file}: ${e.message}`) } }
 export class Stop extends Error {}
+// What a command that is stopped halfway would leave behind: half files, programs that go on working, folders of a browser. Each is held
+// here with the way to clear it, until it has gone by itself.
+const held = new Set()
+export const hold = clear => { held.add(clear); return () => held.delete(clear) }
+export const tidy = () => { for (const clear of [...held].reverse()) try { clear() } catch { /* the others still count */ } held.clear() }
 // Makes a file next to its place, under a name nobody else has, and moves it there when it is whole. Until then, and when something goes
-// wrong, the file that stood there before stays as it was.
+// wrong, the file that stood there before stays as it was. Half files of a command that was killed hard go after ten minutes.
 export function whole(out, make) {
-  const next = join(dirname(out), `${basename(out, extname(out))}.part-${randomBytes(4).toString('hex')}${extname(out)}`), put = got => { renameSync(next, out); return got }, drop = e => { rmSync(next, {force: true}); throw e }
+  const dir = dirname(out), ext = extname(out), name = basename(out, ext) + '.part-', next = join(dir, name + randomBytes(4).toString('hex') + ext), drop = e => { free(); rmSync(next, {force: true}); throw e }, put = got => { renameSync(next, out); free(); return got }
+  try { for (const f of readdirSync(dir)) if (f.startsWith(name) && f.endsWith(ext) && /^[0-9a-f]{8}$/.test(f.slice(name.length, f.length - ext.length)) && Date.now() - statSync(join(dir, f)).mtimeMs > 6e5) rmSync(join(dir, f), {force: true}) } catch { /* no such folder: make() says so */ }
+  const free = hold(() => rmSync(next, {force: true}))
   try { const got = make(next); return got instanceof Promise ? got.then(put).catch(drop) : put(got) } catch (e) { drop(e) }
 }
 // The real path of a file that lies in a folder, links followed. Null when it is not there, or when it leads out of the folder.
@@ -29,7 +36,7 @@ export function args(argv) {
 export function ff(list, {bin = FFMPEG, input, raw} = {}) {
   const r = spawnSync(bin, bin === FFMPEG ? ['-hide_banner', '-nostdin', ...list] : list, {input, maxBuffer: 1 << 29, encoding: raw ? 'buffer' : 'utf8'})
   if (r.error?.code === 'ENOENT') throw new Stop(`${bin} is not installed, or not on the path. Set FFMPEG and FFPROBE to its two programs.`)
-  if (r.status) throw new Error(`${bin} ${list.join(' ')}\n${r.stderr}`)
+  if (r.status !== 0) throw new Error(`${bin} ${list.join(' ')}\n${r.error?.message ?? r.signal ?? ''}${r.stderr ?? ''}`)
   return raw ? r.stdout : (r.stdout || '') + (bin === FFMPEG ? r.stderr : '')
 }
 export function probe(file) {
@@ -58,7 +65,7 @@ export function browse(url, onEnd) {
   const child = spawn(bin, ['--headless', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--metrics-recording-only', '--mute-audio', '--hide-scrollbars', '--window-size=640,360', '--disable-features=Translate,MediaRouter,OptimizationHints', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     ...(platform() === 'linux' ? ['--disable-dev-shm-usage', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])] : []), '--remote-debugging-port=0', url], {stdio: ['ignore', 'ignore', 'pipe']})
   let err = ''; child.stderr.on('data', d => { err = (err + d).slice(-4000) })
-  let gone = false; const clean = () => { try { rmSync(profile, {recursive: true, force: true, maxRetries: 8, retryDelay: 150}) } catch { /* the system clears its own temporary folder */ } }
+  let gone = false; const free = hold(() => { child.kill('SIGKILL'); clean() }), clean = () => { free(); try { rmSync(profile, {recursive: true, force: true, maxRetries: 8, retryDelay: 150}) } catch { /* the system clears its own temporary folder */ } }
   child.on('error', e => onEnd?.(`${bin}: ${e.message}`)); child.on('close', code => { clean(); if (!gone) onEnd?.(`the browser stopped (${code}): ${err.split('\n').filter(l => /error|fatal|denied/i.test(l)).slice(-3).join(' | ')}`) })
   return {close: () => new Promise(done => { gone = true; if (child.exitCode !== null) return done(); child.once('close', done); child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 3000).unref() })}
 }

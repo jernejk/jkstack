@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process'
 import {createReadStream, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
 import {availableParallelism} from 'node:os'
 import {dirname, extname, join} from 'node:path'
-import {AAC, ASSETS, browse, ENGINE, FFMPEG, Stop, whole, within} from './tools.mjs'
+import {AAC, ASSETS, browse, ENGINE, FFMPEG, hold, Stop, whole, within} from './tools.mjs'
 import {Reel} from './reel.mjs'
 import {mediaOf} from './plan.mjs'
 
@@ -70,7 +70,7 @@ function encoder(out, {fps, crf, preset, audio, title, print, height}) {
   const a = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-i', 'pipe:0', ...(audio ? ['-i', audio, '-map', '0:v', '-map', '1:a', ...AAC] : [])]
   // The colour tags have to sit on the pictures themselves, or players guess from the JPEGs.
   a.push('-vf', `${height ? `scale=-2:${height}:flags=lanczos,` : ''}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709`, '-c:v', 'libx264', '-preset', preset, '-crf', String(crf), '-profile:v', 'high', '-map_metadata', '-1', ...(title ? ['-metadata', 'title=' + title] : []), '-metadata', 'comment=' + print, '-movflags', '+faststart', out)
-  const child = spawn(FFMPEG, a, {stdio: ['pipe', 'ignore', 'pipe']}), closed = once(child, 'close'); let err = ''; child.stderr.on('data', d => { err += d }); child.stdin.on('error', () => {})
+  const child = spawn(FFMPEG, a, {stdio: ['pipe', 'ignore', 'pipe']}), closed = once(child, 'close'), free = hold(() => child.kill('SIGKILL')); let err = ''; child.on('close', free); child.stderr.on('data', d => { err += d }); child.stdin.on('error', () => {})
   return {
     async write(b) { if (child.exitCode !== null) throw new Error('ffmpeg stopped: ' + err); if (!child.stdin.write(b)) await Promise.race([once(child.stdin, 'drain'), closed]) },
     async end() { child.stdin.end(); const [code] = await closed; if (code) throw new Error('ffmpeg: ' + err) }, kill: () => { child.kill('SIGKILL'); return closed }
