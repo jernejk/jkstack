@@ -1,19 +1,20 @@
 # Selection and sharing notes
 
-Four skills are included, the two required ones and two optional additions, plus two blueprints. Every included skill and blueprint is a modified copy adapted for general sharing, not the original working skill; the adaptations are listed below. Blueprints live in `blueprints/`: they keep the method of a larger workflow whose tooling is not bundled, and setup does not install them.
+Five skills are included, plus two blueprints. Four of the skills and both blueprints are modified copies adapted for general sharing, not the original working skills; the adaptations are listed below. `run-film`, and the recorder and Overview of `live-timeline`, were written for this pack. Blueprints live in `blueprints/`: they keep the method of a larger workflow whose tooling is not bundled, and setup does not install them.
 
-| Included | Why it earns a place | Size in bytes |
-| --- | --- | ---: |
-| live-timeline | A feed-driven page with Live, Detail and Story modes: causal arcs, owner asks, snapshots, quiet-gap compression, and lanes by model. | 231751 |
-| deep-yt-analysis | Combines caption curation, visually checked frames, claim research, and an inspectable verdict. | 21238 |
-| design-hill-climb | Uses references, fresh reviewers, hidden score targets, and bounded iteration. | 5758 |
-| dep-investigate | Separates declared, resolved, provenance, API, and runtime evidence. | 7865 |
-| demo-video (blueprint) | Evidence-first short films: claim tables, on-screen evidence labels, phone-readable pacing, and staged review. | 37749 |
-| babysit-pr (blueprint) | A token-free watcher contract, a human scrutiny gate, conflicts fixed within ownership rules, and stale approvals judged by the base branch's rules and the change since sign-off. | 29916 |
+| Included | Why it earns a place |
+| --- | --- |
+| live-timeline | One page for a run. The Overview says what changed, what the owner's feedback did, what is open and how long it may take; Live, Detail, Story and Stage show the way there. A recorder reads the sessions without a model and backs up what they make. |
+| run-film | Drafts and renders a film of about a minute from that record, with music, effects and checks. Fonts, sounds and music are bundled so that it works offline. |
+| deep-yt-analysis | Combines caption curation, visually checked frames, claim research, and an inspectable verdict. |
+| design-hill-climb | Uses references, fresh reviewers, hidden score targets, and bounded iteration. |
+| dep-investigate | Separates declared, resolved, provenance, API, and runtime evidence. |
+| demo-video (blueprint) | Evidence-first short films: claim tables, on-screen evidence labels, phone-readable pacing, and staged review. |
+| babysit-pr (blueprint) | A token-free watcher contract, a human scrutiny gate, conflicts fixed within ownership rules, and stale approvals judged by the base branch's rules and the change since sign-off. |
 
-The original optional additions were below 60 KB. The required timeline's self-contained HTML page alone was about 73 KB. It has no external JavaScript or CSS dependency.
+The timeline's page is one self-contained HTML file with no external JavaScript or CSS. run-film is by far the largest skill, a few megabytes, nearly all of it fonts, sounds and music; the original optional additions were below 60 KB.
 
-[Field Notes](../skills/live-timeline/film/README.md) is a later optional addition inside live-timeline. It ships as source with the skill and uses the packaged validator. The ordinary scaffold and upgrade leave it in the skill directory. Its local renderer, original score and synthetic example are specific to timeline documentaries. The separate demo-video blueprint still supplies a method for broader production work.
+[Field Notes](../skills/live-timeline/film/README.md) is an optional addition inside live-timeline for illustrated documentaries with narration; for a plain recap or a progress film use run-film. It ships as source with the skill and uses the packaged validator. The ordinary scaffold and upgrade leave it in the skill directory. Its local renderer, original score and synthetic example are specific to timeline documentaries. The separate demo-video blueprint still supplies a method for broader production work.
 
 ## Inspection scope
 
@@ -50,6 +51,8 @@ New metered spend defaults to zero. Delegation needs an explicit request. Author
 | All copies | Removed owner names in instructions, private absolute paths, machine references, organization-specific examples, infrastructure URLs, personal model seats, and cross-skill assumptions where they affected portability. Helper locations are resolved from the installed skill. Original files were not edited. |
 | Timeline instructions | Replaced portal routes with a loopback preview, separated reviewed served output from config/logs, made the keeper optional and harness-generic, bounded its lifetime and cost, and documented browser-local caching and the one-writer requirement. |
 | Timeline page | Used the supplied newer page with image snapshots and quiet-gap compression. No run feed is embedded. Removed the personal legacy event-kind alias. Added a local-only image path gate, removed images from sealed events during normalization, and made image-only cards advertise their detail popup. Other rendering behavior is retained. |
+| Timeline recorder and Overview | New. One small reader for each harness (Claude Code, Codex, T3 Code) turns sessions into the same few signals, so everything after it is the same for all of them. Guides for kinds of work and for harnesses are separate files, read only when they apply. Only media in the run's own folders is copied; the backup and the recorder's files stay outside what `serve.py` serves. Only the lead's own model provider is asked, within a daily limit. The multipliers of the finish-time range come from the author's own finished runs; only the multipliers are in the code. |
+| Run film | New. No code or picture of the author's private film tools was copied. The bundled music was generated locally for this skill, the effects are cut from CC0 recordings and the fonts are under the SIL Open Font License: [credits](../skills/run-film/assets/CREDITS.md). |
 | Timeline helpers/schema | Generic owner default and examples, configurable optional T3 Code database path, generic example domain, and documented `images.path`, `caption`, and `full`. The validator rejects unsafe image paths and image-bearing sealed events. Existing patch/install mechanics remain atomic. |
 | Video analysis | Removed forced model routing and local usage scripts, automatic acquisition/install/open behavior, default delegation, extractor-client override, private project-fit examples, and personal report labels. Made frame count bounded. Selected the multi-line caption converter; kept the older converter with its known loss warning. |
 | Design loop | Removed run provenance, fixed provider/model choices, and automatic PR delivery. Added explicit delegation authority, enforceable paid-run limits, pending-review honesty, and a documented single-agent fallback. Removed a Claude-only frontmatter field rejected by the Codex validator. |
