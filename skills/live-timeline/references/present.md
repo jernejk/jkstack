@@ -52,7 +52,7 @@ In PowerShell the middle line is `Get-Content -Raw -Encoding utf8 "$SKILL_DIR/re
 
 ## A summary for a private dashboard
 
-`python3 "$SKILL_DIR/scripts/briefing.py" --help` writes a small JSON file with decisions, results and open questions of chosen lanes. It never leaves the machine by itself.
+`python3 "$SKILL_DIR/scripts/briefing.py"` writes a small JSON file (`--help` lists what it takes) with decisions, results and open questions of chosen lanes. It never leaves the machine by itself.
 
 ## Films
 

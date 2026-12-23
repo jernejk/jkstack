@@ -42,6 +42,22 @@ def alive():
     return note if note.get("beat") and time.time() - note["beat"] < 75 and not note.get("ended") else None
 
 
+def only():
+    """A lock that lasts as long as this process. Two starts at once must not leave two watchers; the system lets go of it whatever ends this one."""
+    f = record.validate.own(KEEPER / "watch.lock")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("a watcher is already running for this folder")
+    return f
+
+
 def start(a):
     if alive():
         sys.exit("a watcher is already running for this folder; stop it first")
@@ -63,6 +79,8 @@ def start(a):
 
 
 def run(a):
+    KEEPER.mkdir(parents=True, exist_ok=True)
+    held = only()  # noqa: F841  kept open until the end
     note = {"pid": os.getpid(), "since": clock(), "until": clock(datetime.now().astimezone() + timedelta(hours=a.hours)), "every": a.every, "tell": a.tell, "serve": a.serve}
 
     def beat():

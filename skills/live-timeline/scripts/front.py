@@ -213,9 +213,7 @@ def check(front, known=None):
     """Every problem in a whole front.json."""
     known = known_ids() if known is None else known
     out = obj(front.get("hero") or {}, "hero", known, HERO) + obj(front.get("outlook") or {}, "outlook", known, OUTLOOK)
-    o = front.get("outlook") or {}
-    if isinstance(o.get("low"), (int, float)) and isinstance(o.get("high"), (int, float)) and not 0 < o["low"] < o["high"]:
-        out.append("outlook: low and high are minutes from now, low below high")
+    out += turned(front.get("outlook") or {})
     for i, c in enumerate(front.get("calls") or []):
         out += obj(c, f"call {c.get('id', i) if isinstance(c, dict) else i}", known, CALL)
     for b in front.get("blocks") or []:
@@ -235,6 +233,12 @@ def hidden(front):
     if (out.get("hero") or {}).get("links"):
         out["hero"]["links"] = [x for x in out["hero"]["links"] if x.get("url")]
     return out
+
+
+def turned(o):
+    """What is wrong with a range, also when a patch sends only one end of it."""
+    both = isinstance(o.get("low"), (int, float)) and isinstance(o.get("high"), (int, float))
+    return ["outlook: low and high are minutes from now, low below high"] if both and not 0 < o["low"] < o["high"] else []
 
 
 def merge(old, new):
@@ -304,7 +308,7 @@ def apply(patch, lenient=False, by=None):
     known, front, notes, errors, t = known_ids(), load(), [], [], now()
     odd = set(patch) - {"v", "by", "asOf", "lenses", "hero", "outlook", "calls", "blocks", "captions", "remove", "order", "told", "nothing"}
     if odd:
-        notes.append(f"ignored: {', '.join(sorted(odd))}")
+        (notes if lenient else errors).append(f"{'ignored' if lenient else 'no field of the Overview'}: {', '.join(sorted(map(str, odd)))}")
 
     def keep(problems, what):
         if problems and lenient:
@@ -320,7 +324,10 @@ def apply(patch, lenient=False, by=None):
             merged = merge(front.get(name), patch[name]) if isinstance(patch[name], dict) else {}
             if name == "outlook" and isinstance(patch[name], dict) and ("low" in patch[name] or "high" in patch[name]):
                 merged["at"] = t
-            if keep(obj(merged, name, known, rules), name):
+            if lenient and name == "outlook" and turned(merged):  # the words still hold
+                notes.append(f"left out the range: {turned(merged)[0]}")
+                merged = {k: v for k, v in merged.items() if k not in ("low", "high", "at")}
+            if keep(obj(merged, name, known, rules) or (turned(merged) if name == "outlook" else []), name):
                 front[name] = merged
     calls = {c["id"]: c for c in front.get("calls") or []}
     for c in patch.get("calls") or []:
@@ -364,7 +371,12 @@ def apply(patch, lenient=False, by=None):
         return errors, notes
     m = vault.load()
     if m["items"]:
-        vault.refresh(m, want=used(front), auto=(validate.config().get("record") or {}).get("show", 24))
+        ready = {i["id"] for i in vault.refresh(m, want=used(front), auto=(validate.config().get("record") or {}).get("show", 24))}
+        lost = [i for i in used(front) if i not in ready]
+        if lost and not lenient and set(lost) & set(used(patch)):
+            return [f"{', '.join(lost)}: could not be prepared for the page, so nothing was changed. Is ffmpeg installed, and does the file play?"], notes
+        if lost:
+            notes.append(f"not on the page, because it could not be prepared: {', '.join(lost)}")
     validate.put(FRONT, json.dumps(front, ensure_ascii=False, indent=1) + "\n")
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
     with validate.own(HISTORY, encoding="utf-8") as f:

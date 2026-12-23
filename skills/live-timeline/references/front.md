@@ -59,7 +59,7 @@ Six to ten blocks tell a long run. Leave out what does not change the reader's m
 | A chain of events or a flow | `steps`: `steps: [{"title", "note", "media", "state": "done", "doing" or "next"}]`, 2 to 8 |
 | Several things against the same questions | `table`: `cols`, `rows`, `best: [0]`. ✓ and ✗ get colours |
 | The lines that made the difference | `code`: `file`, `before`, `after`, `lang`. Under 15 lines; changed lines are tinted |
-| What is not known, risky or waits for the owner | `open`: `items: [{"text", "kind": "ask", "risk", "unknown" or "todo"}]`. A finished run without this block is not believable |
+| What is not known, risky or waits for the owner | `open`: `items: [{"text", "kind": "ask", "risk", "unknown" or "todo"}]`. The questions that the lead's last report ends with come first, one `ask` each, worded so that the owner can answer. A finished run without this block is not believable |
 | Something none of these can show | `html`: `src: "live/front/<name>.html"`, `height`. Your own page in one file, sandboxed: inline its script, style and pictures. The live page adds `#dark` or `#light` to its address. Last resort; it costs the most tokens |
 
 The page adds `calls`, `made` (everything it made), `lanes` (who worked when) and `chapters` by itself; name one in `order` to place it.

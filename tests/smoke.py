@@ -737,7 +737,7 @@ Snapshots: see header. Ignore this prose.
         self.assertIn("refused image shots/innocent.png", out)
         images = self.draft(work)["events"][0]["images"]
         self.assertEqual([sorted(i) for i in images], [["caption", "path"]], "a full link only where serve.py would answer the file")
-        self.assertRegex(images[0]["path"], r"^live/thumbs/1000-fine-[0-9a-f]{12}\.jpg$")
+        self.assertRegex(images[0]["path"], r"^live/thumbs/1000-fine-[0-9a-f]{12}\.jpg$|^shots/fine\.png$", "a small copy where something here can make one")
         thumbs = [p.name for p in (work / "live/thumbs").glob("*")]
         self.assertLessEqual(len(thumbs), 1)
         self.assertTrue(all(re.fullmatch(r"1000-fine-[0-9a-f]{12}\.jpg", n) for n in thumbs), thumbs)

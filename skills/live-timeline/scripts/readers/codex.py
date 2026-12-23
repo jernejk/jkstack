@@ -41,10 +41,10 @@ def meta(path):
 
 
 def children(path, tid, seen):
-    """Rollouts on disk, not older than the parent, whose session says this thread spawned them."""
-    born = path.stat().st_ctime if not hasattr(path.stat(), "st_birthtime") else path.stat().st_birthtime
+    """Rollouts on disk, from the parent's day on, whose session says this thread spawned them. Only the folder's date is the same on every system."""
+    day = path.parent.parts[-3:]
     for other in sorted(path.parent.parent.parent.parent.glob("*/*/*/rollout-*.jsonl")) if path.parent.name.isdigit() else []:
-        if str(other) in seen or other == path or other.stat().st_mtime < born:
+        if str(other) in seen or other == path or other.parent.parts[-3:] < day:
             continue
         info = meta(other)
         source = info.get("source") if isinstance(info.get("source"), dict) else {}

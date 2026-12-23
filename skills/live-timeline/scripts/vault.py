@@ -15,6 +15,7 @@ Limits, in keeper/config.json under "record": "maxMb" {"image": 25, "video": 500
 What a limit kept out is listed at the end of the first command.
 """
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -278,6 +279,18 @@ def ffmpeg(*args, timeout=600):
                           capture_output=True, text=True, timeout=timeout)
 
 
+def convert(dst, *args):
+    """ffmpeg into a new file, which takes its place when it is whole. What broke off is no clip: the next pass tries again."""
+    new = dst.with_name(f".{secrets.token_hex(4)}-{dst.name}")
+    try:
+        run = ffmpeg(*args, new)
+        if run.returncode or not new.is_file() or not new.stat().st_size:
+            raise OSError(f"ffmpeg made no {dst.name}: {run.stderr.strip()[-200:]}")
+        os.replace(new, dst)
+    finally:
+        new.unlink(missing_ok=True)
+
+
 def scaled(src, dst, width):
     """A JPEG no wider than width. ffmpeg first, macOS sips second."""
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -342,8 +355,8 @@ def publish(item, clip_mb=60, hide=lambda v: v):
             if plays or not tool("ffmpeg"):
                 clone(src, clip)
             else:
-                ffmpeg("-i", src, "-map_metadata", -1, "-vf", "scale='min(1280,iw)':-2,format=yuv420p", "-c:v", "libx264", "-crf", 25, "-preset", "veryfast",
-                       "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", clip)
+                convert(clip, "-i", src, "-map_metadata", -1, "-vf", "scale='min(1280,iw)':-2,format=yuv420p", "-c:v", "libx264", "-crf", 25, "-preset", "veryfast",
+                        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart")
         if item.get("poster") is not None:
             poster = MEDIA / f"{base}-p{item['poster']:g}-s.jpg"
         if not poster.exists() and tool("ffmpeg"):
@@ -358,9 +371,10 @@ def publish(item, clip_mb=60, hide=lambda v: v):
             if not sound.exists():
                 clone(src, sound)
         elif not sound.exists():
-            ffmpeg("-i", src, "-c:a", "aac", "-b:a", "160k", sound)
+            convert(sound, "-i", src, "-c:a", "aac", "-b:a", "160k")
         if not wave.exists() and tool("ffmpeg"):
-            ffmpeg("-i", src, "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=960x160:colors=#8a93a6:scale=cbrt", "-frames:v", 1, wave)
+            with contextlib.suppress(OSError):  # it plays without its picture, too
+                convert(wave, "-i", src, "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=960x160:colors=#8a93a6:scale=cbrt", "-frames:v", 1)
         out["src"] = f"live/media/{sound.name}"
         if wave.exists():
             out["thumb"] = f"live/media/{wave.name}"

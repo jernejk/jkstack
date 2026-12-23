@@ -290,6 +290,8 @@ class RunPage(unittest.TestCase):
             state = lambda: (self.load(work, "pulse.json")["run"].get("stopped"), self.load(work, "events.json")["headline"]["status"]["text"])
             self.assertEqual(state(), (why, f"Stopped: {why}"))
             self.assertNotIn("/login", " ".join(r["x"] for r in self.signals(work)), "the harness said that, not the agent")
+            self.live(work, "export.py", work / "copy.html")
+            self.assertRegex((work / "copy.html").read_text(encoding="utf-8"), rf'"stopped": ?"{why}"', "a copy for somebody else says so, too")
             asked = self.inside(work, "p = tell.Pass(); print(tell.teller_prompt(p.s, p.pulse, p.book, p.rows, True)[1])").stdout
             self.assertRegex(asked, rf"; stopped .*\n.*it broke off \({why}\)", "the model that writes the page is told, too")
             on()
@@ -736,12 +738,13 @@ class RunPage(unittest.TestCase):
                          ({"outlook": {"low": 60, "high": 20}}, "low below high"),
                          ({"hero": {"head": "x"}}, "unknown field")):
             done = self.live(work, "front.py", input=json.dumps(bad), ok=False)
-            if "low below" in why:
-                continue  # said by --check, below
             self.assertNotEqual(done.returncode, 0, bad)
             self.assertIn(why, done.stdout, bad)
         self.assertEqual({**json.loads(before), "asOf": 0, "outlook": 0}, {**self.load(work, "front.json"), "asOf": 0, "outlook": 0})
-        self.assertIn("low below high", self.live(work, "front.py", "--check", ok=False).stdout)
+        self.live(work, "front.py", input=json.dumps({"outlook": {"low": 20, "high": 60}}))
+        for half in ({"low": 90}, {"high": 5}):
+            self.assertIn("low below high", self.live(work, "front.py", input=json.dumps({"outlook": half}), ok=False).stdout, "one end alone can turn the range round")
+        self.assertIn("no field of the Overview: heros", self.live(work, "front.py", input=json.dumps({"heros": {}}), ok=False).stdout)
         self.live(work, "front.py", input=json.dumps({"outlook": {"low": None, "high": None}, "remove": ["left"]}))
         self.assertEqual(self.live(work, "front.py", "--check").returncode, 0)
         self.assertEqual([b["id"] for b in self.load(work, "front.json")["blocks"]], ["look", "calls"])
@@ -816,7 +819,7 @@ class RunPage(unittest.TestCase):
         self.assertEqual(self.live(work, "validate.py").returncode, 0)
         self.assertIn("no news worth a model", self.live(work, "tell.py").stdout)
         self.assertEqual(len(self.asked()), 2, "nothing new, nothing asked")
-        self.assertIn("scout: 1 calls", self.live(work, "tell.py", "--status").stdout)
+        self.assertIn("scout: 1 call,", self.live(work, "tell.py", "--status").stdout)
 
     def test_a_broken_answer_changes_nothing_and_is_asked_again(self):
         work, _ = self.init("claude:" + str(self.claude()))
@@ -1034,6 +1037,11 @@ class RunPage(unittest.TestCase):
         self.addCleanup(self.live, work, "watch.py", "stop", ok=False)
         self.assertIn("recording only", out)
         self.assertNotEqual(self.live(work, "watch.py", "start", ok=False).returncode, 0, "one watcher per run")
+        note = work / "live/keeper/watch.json"
+        there = note.read_text()
+        note.unlink()  # a second start in the same moment does not see the first one yet
+        self.assertIn("already running", self.live(work, "watch.py", "run", "--hours", "0.05", ok=False).stderr)
+        note.write_text(there)
         con = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
         con.request("GET", "/live/pulse.json")
         self.assertEqual(con.getresponse().status, 200)
@@ -1109,8 +1117,8 @@ print("passes:", len(passes))""").stdout
         for name, html in (("one", one), ("words", words), ("folder", folder)):
             self.assertNotIn(SECRET, html, f"{name}: a message or a report as it was written")
             self.assertNotIn(str(self.base), html, f"{name}: a path of this machine")
-            for words in ("Make the home page faster", "Which look?", "Two findings", "Here it is"):
-                self.assertNotIn(words, html, f"{name}: the start of a message, a question or a report")
+            for said in ("Make the home page faster", "Which look?", "Two findings", "Here it is"):
+                self.assertNotIn(said, html, f"{name}: the start of a message, a question or a report")
             self.assertNotIn("<script>window.attack", html, name)
             self.assertIn("faster and nicer", html, name)
         self.assertIn("data:image/jpeg;base64," if FFMPEG else "data:image/", one)
@@ -1186,6 +1194,90 @@ print("passes:", len(passes))""").stdout
             self.assertLess(got["low"], got["high"])
             self.assertTrue(got["basis"])
         self.assertEqual(pace.estimate({"start": at(0), "end": at(90), "last": at(90), "state": "done", "lanes": []})["phase"], "done")
+
+    def test_two_sources_of_one_run_keep_their_lanes_apart(self):
+        work, _ = self.init("claude:" + str(self.claude()), "--source", "codex:" + self.codex())
+        pulse, count = self.load(work, "pulse.json"), lambda: len(self.load(work, "events.json")["events"])
+        self.assertEqual([(x["id"], x["model"]) for x in pulse["lanes"] if x.get("lead")], [("lead", "claude-opus-5-6"), ("lead-2", "gpt-6.2-sol")])
+        self.assertEqual(len({x["id"] for x in pulse["lanes"]}), len(pulse["lanes"]))
+        self.assertEqual([y["t"] for y in pulse["you"]], sorted(y["t"] for y in pulse["you"]))
+        self.assertLessEqual({"Make the", "Find out"}, {y["text"][:8] for y in pulse["you"]})
+        self.assertTrue({"lead", "lead-2"} <= {x["id"] for x in self.load(work, "events.json")["lanes"]})
+        before = count()
+        self.live(work, "record.py")
+        self.assertEqual(count(), before, "the names stay with their source")
+        self.assertEqual(self.live(work, "validate.py").returncode, 0)
+
+    def test_a_helper_that_works_again_between_two_passes_is_told_once_more(self):
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        told = lambda: [e["title"] for e in self.load(work, "events.json")["events"] if e["lane"] == "review-home"]
+        first = told()
+        self.goes_on(path.with_suffix("") / "subagents/agent-a1.jsonl", (30, "user", "Look again."), self.says(33, "One finding is left."))
+        self.live(work, "record.py")
+        self.assertEqual(len(told()), len(first) + 2, told())
+        self.assertIn("again", " ".join(told()))
+        self.live(work, "record.py")
+        self.assertEqual(len(told()), len(first) + 2, "and not with every pass")
+
+    def test_a_long_question_is_closed_by_its_answer(self):
+        path = self.claude()
+        ask, answer = self.calls(40, "AskUserQuestion", {"questions": [{"question": "Which of these looks do you want for the home page? " * 14, "options": [{"label": "Warm"}, {"label": "Cold"}]}]}, result="User has answered.")
+        self.goes_on(path, ask)
+        work, _ = self.init("claude:" + str(path))
+        self.assertEqual(len(self.load(work, "pulse.json")["asks"]), 1)
+        self.goes_on(path, answer)
+        self.live(work, "record.py")
+        self.assertEqual(self.load(work, "pulse.json")["asks"], [])
+        self.assertEqual({e.get("state") for e in self.load(work, "events.json")["events"] if e["kind"] == "blocked"}, {"cleared"})
+
+    def test_the_end_of_the_leads_last_report_reaches_the_teller(self):
+        path = self.claude()
+        self.goes_on(path, self.says(60, "The page is ready. " + "It was checked in two browsers. " * 300 + "Which name do you want on the button?"))
+        os.utime(path, (START.timestamp(),) * 2)
+        work, _ = self.init("claude:" + str(path))
+        asked = self.inside(work, "p = tell.Pass(); print(tell.teller_prompt(p.s, p.pulse, p.book, p.rows, True)[1])").stdout
+        self.assertRegex(asked, r"the lead: The page is ready\..*\[…\].*Which name do you want on the button\?")
+        self.assertIn("Which name do you want on the button?", self.live(work, "record.py", "--digest", "9000").stdout)
+
+    def test_reading_again_keeps_what_was_told(self):
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        read = len(self.signals(work))
+        late = path.with_suffix("") / "subagents/agent-b2.jsonl"  # older than what was read last, and found later
+        self.goes_on(late, (11, "user", "Check the links."), self.says(13, "Every link works."))
+        late.with_name("agent-b2.meta.json").write_text(json.dumps({"description": "Check the links", "finished": True}))
+        self.live(work, "record.py")
+        (work / "live/keeper/tell.json").write_text(json.dumps({"read": read, "whole": read, "calls": [{"t": at(30), "what": "scout", "in": 5, "out": 5}], "told": [], "seen": [], "redraws": []}))
+        self.live(work, "record.py", "--again")
+        book, rows = self.load(work, "keeper/tell.json"), self.signals(work)
+        self.assertGreater(len(rows), read)
+        self.assertEqual((book["read"], book["whole"], len(book["calls"])), (len(rows), len(rows), 1), "all of it is older than the last thing that was read")
+
+    def test_a_private_word_leaves_the_first_lines_of_a_page(self):
+        deny, work = self.base / "deny.txt", self.base / "starter"
+        deny.write_text("falcon\n")
+        start = lambda *more: run(sys.executable, SKILL / "scripts/init.py", work, "--lanes", "main:Falcon team", "--no-t3", "--tz", "UTC", *more, env=self.env)
+        clean = lambda: [self.assertNotIn("falcon", (work / "live" / name).read_text(encoding="utf-8").lower(), name) for name in ("events.json", "README.md")]
+        start("--title", "Falcon launch", "--deny", deny)
+        clean()
+        self.assertEqual(self.live(work, "validate.py").returncode, 0)
+        own = work / "live/keeper/deny.txt"
+        own.write_text("falcon\n")
+        self.config(work, deny={"wordsFromDirs": [], "wordsFile": str(own), "phrases": []})
+        start("--title", "Falcon again", "--force")
+        self.assertEqual(own.read_text(), "falcon\n", "a list that lies in the folder that moves away")
+        clean()
+        code = "import json; v, c = record.validate, {'deny': {'phrases': ['r2']}}; print(json.dumps([v.hider(c)({'title': 'r2', 'media': ['r2']}), sorted(v.denied({'title': 'r2'}, c)), sorted(v.denied({'media': ['r2']}, c))]))"
+        self.assertEqual(json.loads(self.inside(work, code).stdout), [{"title": "•••", "media": ["r2"]}, ["r2"], []], "a word that looks like one of our ids is still a word")
+
+    @unittest.skipUnless(FFMPEG, "needs ffmpeg")
+    def test_a_clip_that_cannot_be_converted_leaves_nothing_behind(self):
+        work, _ = self.init("claude:" + str(self.claude()))
+        broken = self.repo / "broken.mov"
+        broken.write_bytes(b"\0" * 4000)
+        out = self.inside(work, f"import vault\ntry:\n    vault.convert(vault.MEDIA / 'x.mp4', '-i', {str(broken)!r})\nexcept OSError:\n    print('refused', [p.name for p in vault.MEDIA.iterdir() if 'x.mp4' in p.name])").stdout
+        self.assertEqual(out.strip(), "refused []")
 
     def test_starting_over_keeps_the_earlier_record(self):
         deny = self.base / "deny.txt"

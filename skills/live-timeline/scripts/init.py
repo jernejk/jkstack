@@ -170,14 +170,22 @@ def main():
     exists = (live / "events.json").exists()
     if exists and not (a.force or a.upgrade):
         sys.exit(f"{live / 'events.json'} exists; use --upgrade to refresh the page and scripts, or --force to start over")
-    deny = {"wordsFromDirs": [], "wordsFile": "", "phrases": []}
+    deny, words = {"wordsFromDirs": [], "wordsFile": "", "phrases": []}, None
     if a.force and live.is_dir():
         with contextlib.suppress(OSError, ValueError, AttributeError):  # what had to stay out still has to
             deny.update(json.loads((live / "keeper/config.json").read_text(encoding="utf-8")).get("deny") or {})
-        put_aside(root, page)
     if a.deny:
         deny["wordsFile"] = str(Path(a.deny).expanduser().resolve())
+    if a.force and live.is_dir():
+        listed = Path(deny["wordsFile"]).expanduser().resolve() if deny["wordsFile"] else None
+        if listed and live in listed.parents and listed.is_file():  # a list that is kept in the folder that now moves
+            words = listed.read_bytes()
+        put_aside(root, page)
     (live / "keeper").mkdir(parents=True, exist_ok=True)
+    if words is not None:
+        put_in = Path(deny["wordsFile"]).expanduser().resolve()
+        put_in.parent.mkdir(parents=True, exist_ok=True)
+        put(put_in, words)
     put(page, build_page())
     for s in SCRIPTS:
         put(live / s, (SKILL / "scripts" / s).read_bytes())
@@ -214,7 +222,7 @@ def main():
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(live))
     import validate
-    a.tz = validate.zone(a.tz, {"deny": deny})
+    a.tz, hide = validate.zone(a.tz, {"deny": deny}), validate.hider({"deny": deny})
     now = now_iso(a.tz)
     owner_id = re.sub(r"[^a-z0-9]+", "", a.owner.lower()) or "owner"
     lanes = [{"id": owner_id, "name": a.owner, "short": a.owner[:8], "status": "running", "human": True}]
@@ -243,7 +251,7 @@ def main():
     }
     if a.budget:
         feed["headline"]["spend"] = {"usd": 0, "budgetUsd": a.budget, "currency": a.currency, "byLane": {}, "asOf": now}
-    put(live / "events.json", json.dumps(feed, indent=2, ensure_ascii=False) + "\n")
+    put(live / "events.json", json.dumps(hide(feed), indent=2, ensure_ascii=False) + "\n")
     cfg_path = live / "keeper/config.json"
     if not cfg_path.exists():
         cfg = {
@@ -265,7 +273,7 @@ def main():
             cfg["record"] = {"sources": a.source, "feed": True}
         put(cfg_path, json.dumps(cfg, indent=2) + "\n")
     put(live / "README.md",
-        f"# live/\n\nFeed for **`../{a.page}`** — {a.title}.\n\n"
+        f"# live/\n\nFeed for **`../{a.page}`** — {hide(a.title)}.\n\n"
         "The page reads four files and looks again every 60 s. Each has one writer:\n\n"
         "- `events.json`, the story: change it only through `python3 live/patch.py --patch live/keeper/patch.json` (or the patch JSON on stdin), which validates and installs atomically.\n"
         "- `front.json`, the Overview: `python3 live/front.py --patch live/keeper/front.json`; `FRONT.md` lists every block, `work/` says what fits which kind of work.\n"

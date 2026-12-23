@@ -52,6 +52,11 @@ def at(t):
     return datetime.fromisoformat(str(t).replace("Z", "+00:00"))
 
 
+def lead_of(lanes):
+    """The lead that speaks for the run. Every source has one: the one that still works, or else the one that ended last."""
+    return max((x for x in lanes if x.get("lead")), key=lambda x: (x.get("state") == "running", at(x.get("end") or x.get("start") or "1970-01-01T00:00:00Z")), default={})
+
+
 def brief(name, lid):
     """A lane's name for a narrow column: as many words as fit, else its id."""
     out = ""
@@ -67,21 +72,23 @@ def build(s, data, hide=lambda v: v):
     """The patch for what the feed does not say yet, and for each ref in it what to note once it is installed."""
     known, out, keys = s.setdefault("feed", {}), {"events": [], "edit": {}, "addLanes": [], "lanes": {}}, {}
     have = {x["id"]: x for x in data.get("lanes") or []}
-    owner = next((x["id"] for x in have.values() if x.get("human")), None)
+    owner, events = next((x["id"] for x in have.values() if x.get("human")), None), {e["id"]: e for e in data["events"]}
     taken = set(filter(None, known.values()))
     # Denied words go before the text is shortened and cleaned, which could join or cut them, and once more in add().
     cover = lambda text: hide(text) or (text and "•••")
     short, line = lambda text, limit=220: gist(cover(text), limit), lambda text: words(cover(text))
 
-    def add(key, **event):
+    def add(key, also=None, **event):
+        def note(eid):
+            known.update({**(also or {}), key: eid})
         event, loose = hide(event), key.startswith(("end:", "ship:"))  # the scout may have given these another kind
         for e in data["events"]:  # already told by a pass that was killed before it could note so
             if e["id"] not in taken and e["lane"] == event["lane"] and at(e["time"]) == at(event["time"]) and (e["kind"] == event["kind"] or loose and e["kind"] not in ("start", "nudge", "blocked")):
                 taken.add(e["id"])
-                known[key] = e["id"]
+                note(e["id"])
                 return e["id"]
         ref = f"r{len(out['events'])}"
-        keys[ref] = lambda eid: known.update({key: eid})
+        keys[ref] = note
         event.update({k: event[k] or "•••" for k in ("title", "summary")}, links=[x for x in event.get("links") or [] if x["path"]])  # without a link that had to go
         out["events"].append({"ref": ref, **{k: v for k, v in event.items() if v}})
         return "@" + ref
@@ -97,18 +104,20 @@ def build(s, data, hide=lambda v: v):
             out["lanes"][told] = "running" if busy else "done"
         if lane.get("lead"):
             continue
-        begin, last = known.get(f"lane:{lid}"), s["now"].get(lid) or {}
-        if begin is None or (busy and f"end:{lid}" in known):
-            again = begin is not None
-            begin = add(f"lane:{lid}", time=last.get("t") if again else lane["start"], lane=lid, kind="start", importance=1, state="running" if busy else lane["state"],
+        begin, ended, last = known.get(f"lane:{lid}"), known.get(f"end:{lid}"), s["now"].get(lid) or {}
+        # It can start and end another turn between two passes. Then it has said more since and ended later than was told, or it ended in another way.
+        closed, how, said = events.get(ended), (events.get(begin) or {}).get("state"), known.get(f"said:{lid}")
+        more = not busy and closed and (said and last.get("t") != said and lane.get("end") and at(lane["end"]) > at(closed["time"]) or how in ("done", "failed") and how != lane["state"])
+        if begin is None or (ended and (busy or more)):
+            again, ended = begin is not None, None
+            begin = add(f"lane:{lid}", also={f"end:{lid}": None}, time=last.get("t") if again else lane["start"], lane=lid, kind="start", importance=1, state="running" if busy else lane["state"],
                         title=line(f"{name} again" if again else name), summary=short(lane.get("name") or name), model=model, thread=lane.get("thread"),
                         end=None if busy else lane.get("end"))
-            known.pop(f"end:{lid}", None)
-        elif not busy and f"end:{lid}" not in known:
+        elif not busy and not ended:
             out["edit"][begin] = {"state": "failed" if lane["state"] == "failed" else "done", **({"end": lane["end"]} if lane.get("end") else {})}
-        if not busy and f"end:{lid}" not in known:
+        if not busy and not ended:
             failed, judge = lane["state"] == "failed", re.match(r"(re-?)?(review|check|audit|verify)", name, re.I)
-            add(f"end:{lid}", time=lane.get("end") or last.get("t"), lane=lid, kind="fail" if failed else "review" if judge else "success", importance=2, causedBy=[begin],
+            add(f"end:{lid}", also={f"said:{lid}": last.get("t")}, time=lane.get("end") or last.get("t"), lane=lid, kind="fail" if failed else "review" if judge else "success", importance=2, causedBy=[begin],
                 title=line(f"{name.rstrip('…')} {('stopped: ' + lane['why'] if lane.get('why') else 'failed') if failed else 'finished'}"), summary=short(last.get("text")) or "It finished without a report.", raw=["summary"])
     for y in s["owner"]:
         if y["id"] not in known and owner:
@@ -139,17 +148,17 @@ def update(s, state, hide=lambda v: v):
     out, keys = build(s, data, hide)
     run, head = data.get("run") or {}, (data.get("headline") or {}).get("status") or {}
     start = s["run"].get("start")
-    change = {}
+    change, said = {}, None
     if start and (not run.get("start") or at(start) < at(run["start"])):
         change["start"] = start
     if bool(run.get("done")) != (state == "done"):
         change["done"] = state == "done"
     busy = sum(1 for x in s["lanes"].values() if x.get("state") == "running" and not x.get("lead"))
-    lead = next((x for x in s["lanes"].values() if x.get("lead")), {})
+    lead = lead_of(s["lanes"].values())
     status = ("bad", f"Stopped: {lead.get('why') or 'an error'}") if state == "done" and lead.get("state") == "failed" else ("done", "Finished") if state == "done" else ("good", f"{busy} helper{'s' if busy != 1 else ''} working" if busy else "Working")
     if status[1] != head.get("text") and (state == "done" or head.get("text") in ("Starting", "Finished", s["feed"].get("status"), None)):
         out["headline"] = {"status": {"tone": status[0], "text": status[1], **({"note": s["feed"]["note"]} if s["feed"].get("note") else {})}}
-        s["feed"]["status"] = status[1]
+        said = status[1]
     if change:
         out["run"] = change
     out = {k: v for k, v in out.items() if v}
@@ -160,6 +169,8 @@ def update(s, state, hide=lambda v: v):
     except SystemExit as exc:
         print(f"warn: the feed was not updated: {exc}")
         return -1
+    if said:
+        s["feed"]["status"] = said
     for ref, done in keys.items():
         if ref in refs or ref.startswith("clear "):
             done(refs.get(ref))
@@ -177,7 +188,7 @@ def send(patch):
 
 def chapter_of(chapters, t):
     started = [c for c in chapters if c.get("start") and at(c["start"]) <= at(t)]
-    return max(started, key=lambda c: at(c["start"])) if started else chapters[0] if chapters else None
+    return max(enumerate(started), key=lambda p: (at(p[1]["start"]), p[0]))[1] if started else chapters[0] if chapters else None  # of two that start together the later one, as in patch.py
 
 
 def rechapter():

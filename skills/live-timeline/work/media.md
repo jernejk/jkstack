@@ -22,6 +22,6 @@ For work whose product is a film, a sound, a song, an illustration, a set of ass
 **Mistakes to avoid**
 - Describing a clip instead of playing it.
 - Saying it sounds good when it was only measured. Write "measured, nobody has listened yet".
-- The first frame as poster when it is black or a title card (`vault.py poster` picks another).
+- The first frame as poster when it is black or a title card (`python3 live/vault.py poster a012 37` takes the picture at 37 seconds; you choose the second).
 
 **Pull in:** [game](game.md) or [interface](interface.md) when the film shows one, [writing](writing.md) for the script.

@@ -59,7 +59,7 @@ DEPLOY = re.compile(r"(?:^|[;&|(]\s*|-l?c ['\"]|\bnpx (?:--yes |-y )?|\bbunx |\b
                     r"|npm publish|docker push|kubectl apply|terraform apply|az webapp|gh workflow run)\b(?![^;&|]*(?:--version|--help|\blist\b|\bwhoami\b|\bteardown\b|\bpull\b))")
 REPEAT = 600  # seconds in which the same news from one lane is told once
 REPORT = re.compile(r"(report|review|result|finding|summary|handover|story|verdict|notes|changelog|readme)[^/]*\.md$", re.I)
-KEEP = {"owner": 4000, "final": 2500, "say": 700, "ask": 500, "note": 160}
+KEEP = {"owner": 4000, "lead": 6000, "final": 2500, "say": 700, "ask": 500, "note": 160}
 HOME = Path.home().resolve()
 WIDE = [HOME, *(HOME / x for x in ("Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Videos"))]
 TEMP = sorted({str(Path(x).resolve()) for x in (tempfile.gettempdir(), "/tmp") if Path(x).is_dir()})
@@ -102,6 +102,13 @@ def alone(wait=150):
 def squeeze(text, limit):
     text = re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n", text or "")).strip()
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def ends(text, limit):
+    """The start and the end of a long text: a report opens with its result and closes with what it asks."""
+    text = squeeze(text, 10 ** 9)
+    head = limit * 2 // 5
+    return text if len(text) <= limit else f"{text[:head].rstrip()}\n[…]\n{text[head + 5 - limit:].lstrip()}"
 
 
 def checks(out):
@@ -195,7 +202,7 @@ class Recorder:
         self.state = ready(self.cfg) or {"v": validate.MARKS, "n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [],
                                          "checks": [], "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}}
         recover()
-        for key, empty in (("roots", []), ("homes", []), ("outside", {}), ("watched", {}), ("led", {})):
+        for key, empty in (("roots", []), ("homes", []), ("outside", {}), ("watched", {}), ("led", {}), ("ids", {})):
             self.state.setdefault(key, empty)
         self.given = [str(WORK), *TEMP, *(str(Path(x).expanduser().resolve()) for x in self.rec.get("roots") or [] if not self.shut(Path(x).expanduser()))]
         self.vault, self.new, self.arts, self.waiting = vault.load(), [], 0, 0
@@ -205,9 +212,9 @@ class Recorder:
     def sig(self, t, kind, lane, text="", **kw):
         self.new.append({"n": 0, "t": t, "k": kind, "lane": lane, **({"x": text} if text else {}), **{k: v for k, v in kw.items() if v}})
 
-    def cut(self, text, limit):
+    def cut(self, text, limit, how=squeeze):
         """Shorten a text. Denied words leave a long one first, because half a word at its end would not be found again."""
-        return squeeze(self.hide(text) if text and len(text) > limit else text, limit)
+        return how(self.hide(text) if text and len(text) > limit else text, limit)
 
     def shut(self, folder):
         """True for a private folder that is not simply where the run lives."""
@@ -273,13 +280,14 @@ class Recorder:
         elif kind == "final":
             if text:
                 s["now"][lane] = {"t": t, "text": self.cut(text, 600)}
-                self.sig(t, "end", lane, self.cut(text, KEEP["final"]), bad=not item.get("ok", True))
+                self.sig(t, "end", lane, self.cut(text, KEEP["lead" if lead else "final"], ends), bad=not item.get("ok", True))
                 self.pictures(text, "shown" if lead else "reported", t, lane, cwd, final=lead)
         elif kind == "ask":
-            s["asks"] = [a for a in s["asks"] if a["text"] != text]
+            asked = self.cut(text, KEEP["ask"])  # as it was kept when it was opened
+            s["asks"] = [a for a in s["asks"] if a["text"] not in (text, asked)]
             if item.get("open"):
-                s["asks"].append({"t": t, "lane": lane, "text": self.cut(text, KEEP["ask"])})
-                self.sig(t, "ask", lane, self.cut(text, KEEP["ask"]))
+                s["asks"].append({"t": t, "lane": lane, "text": asked})
+                self.sig(t, "ask", lane, asked)
         elif kind == "plan":
             steps = [x for x in item.get("steps") or [] if x.get("text")]
             if steps and lead:
@@ -437,6 +445,19 @@ class Recorder:
             if validate.denied(text, self.cfg):
                 validate.put(own, self.hide(text))
 
+    def apart(self, batch, spec):
+        """Two sources can call a lane the same, and each calls its first one "lead". The later source's gets a number, so that neither writes over the other."""
+        ids = self.state["ids"]
+        mine, others = ids.setdefault(spec, {}), {v for k, x in ids.items() if k != spec for v in x.values()}
+        for lid in batch.lanes:
+            name, n = mine.get(lid) or lid, 2
+            while lid not in mine and (name in others or name in mine.values()):
+                name, n = f"{lid}-{n}", n + 1
+            mine[lid] = name
+        if any(k != v for k, v in mine.items()):
+            batch.lanes = {mine[k]: {**x, "id": mine[k], **({"parent": mine.get(x["parent"], x["parent"])} if x.get("parent") else {})} for k, x in batch.lanes.items()}
+            batch.items = [{**x, "lane": mine.get(x["lane"], x["lane"])} for x in batch.items]
+
     def lanes(self, batch, spec):
         s = self.state
         for lid, lane in batch.lanes.items():
@@ -454,7 +475,10 @@ class Recorder:
                 s["led"][spec] = [*was, *(m for m in lane.get("models") or [] if m not in was)]  # all that wrote this transcript, also before a switch: tell.provider()
         run = {k: v for k, v in batch.run.items() if v}
         starts = [x for x in (s["run"].get("start"), run.get("start")) if x]
-        s["run"].update(run)
+        if spec == (self.rec.get("sources") or [spec])[0]:
+            s["run"].update(run)
+        else:  # the first source gives the run its name
+            s["run"] = {**run, **s["run"], "prs": [*(s["run"].get("prs") or []), *(x for x in run.get("prs") or [] if x not in (s["run"].get("prs") or []))]}
         if starts:
             s["run"]["start"] = min(readers.iso(x) for x in starts)
 
@@ -470,6 +494,7 @@ class Recorder:
             except Exception as exc:  # a locked or changed database must not stop the rest
                 print(f"warn: {spec.split(':')[0]}: {type(exc).__name__}: {exc}")
                 continue
+            self.apart(batch, spec)
             self.lanes(batch, spec)
             for folder in batch.folders:
                 self.works_in(folder, home=True)
@@ -512,10 +537,11 @@ class Recorder:
     def replies(self):
         """The owner's messages, each with what the run did before the next one: helpers started, commits, files made."""
         s, out = self.state, []
+        told = sorted(s["owner"], key=lambda y: pace.at(y["t"]))  # those of a second source come after the first one's
         times = {"lanes": [pace.at(x["start"]) for x in s["lanes"].values() if x.get("start") and not x.get("lead")], "commits": s.get("commitAt", []),
                  "files": [pace.at(i.get("t") or i["made"]) for i in self.vault["items"]]}
-        for n, y in enumerate(s["owner"]):
-            since, until = pace.at(y["t"]), pace.at(s["owner"][n + 1]["t"]) if n + 1 < len(s["owner"]) else float("inf")
+        for n, y in enumerate(told):
+            since, until = pace.at(y["t"]), pace.at(told[n + 1]["t"]) if n + 1 < len(told) else float("inf")
             after = {k: sum(since <= x < until for x in v) for k, v in times.items()}
             out.append({**y, "after": {k: v for k, v in after.items() if v}, **({"last": True} if until == float("inf") else {})})
         return out
@@ -523,7 +549,7 @@ class Recorder:
     def pulse(self):
         s, now = self.state, datetime.now(timezone.utc)
         over = not self.rec.get("feed") and bool((jload(HERE / "events.json", {}).get("run") or {}).get("done"))  # a keeper closed it by hand
-        lead = next((x for x in s["lanes"].values() if x.get("lead")), {})
+        lead = feed.lead_of(s["lanes"].values())
         busy = any(x.get("state") == "running" for x in s["lanes"].values())
         state = "done" if over or (s["lanes"] and not busy) else "running"
         start = s["run"].get("start") or s.get("last") or now.isoformat(timespec="seconds")
@@ -580,7 +606,7 @@ def digest(signals, limit, tz=None):
     lines = []
     for s in signals:
         t = datetime.fromisoformat(s["t"]).astimezone(tz)
-        text = squeeze(s.get("x", ""), cut.get(s["k"], 240)).replace("\n", " / ")
+        text = (ends if s["k"] == "end" else squeeze)(s.get("x", ""), cut.get(s["k"], 240)).replace("\n", " / ")
         text = f"(asked: {squeeze(s['asked'], 300)}) {text}" if s.get("asked") else text
         tag = " ".join(filter(None, [NAMES[s["k"]], s.get("y"), s.get("a"), s.get("how") if s["k"] == "ship" else "", "(bad)" if s.get("bad") else ""]))
         lines.append((weight.get(s["k"], 1) + (2 if s.get("bad") or s.get("told") else 0), s["n"], f"#{s['n']} {t:%d %b %H:%M} {s['lane'] or '-'} {tag}: {text}"))
@@ -628,10 +654,26 @@ def main():
     if a.source or a.watch or a.root:
         jsave(validate.CONFIG, cfg)
     with alone():
+        before = rows() if a.again else []
         if a.again:
             for path in (STATE, SIGNALS):
                 path.unlink(missing_ok=True)
         print(once(whole=True))
+        if before:
+            renumber(before)
+
+
+def renumber(before):
+    """--again gives the signals new numbers. What the models have read is then up to the last signal of the same moment, and not up to the old number."""
+    path = KEEPER / "tell.json"
+    with contextlib.suppress(validate.Unreadable):  # a damaged one is left as it is; tell.py says so
+        book, after = validate.kept(path) or {}, rows()
+        for key in ("read", "whole"):
+            if isinstance(book.get(key), int) and not isinstance(book[key], bool) and book[key]:
+                t = max((r["t"] for r in before if r["n"] <= book[key]), key=pace.at, default=None)
+                book[key] = max((r["n"] for r in after if t and pace.at(r["t"]) <= pace.at(t)), default=0)
+        if book:
+            jsave(path, book)
 
 
 def once(whole=False):

@@ -478,7 +478,9 @@ def teller_prompt(s, pulse, t, rows, deep):
     if mode != "again":
         ends = [r for r in rows if r["k"] == "end" and r.get("x")]
         latest = {r["lane"]: r for r in ends}
-        lines += ["<reports>", *(f"- {local(r['t'])} {(s['lanes'].get(r['lane']) or {}).get('short') or r['lane']}: {feed.squash(r['x'], 900)}" for r in list(latest.values())[-14:]), "</reports>"]
+        whose = lambda r: s["lanes"].get(r["lane"]) or {}
+        # The lead's last report closes with what it asks the owner, so its end is as much worth as its start.
+        lines += ["<reports>", *(f"- {local(r['t'])} {'the lead' if whose(r).get('lead') else whose(r).get('short') or r['lane']}: {feed.squash(record.ends(r['x'], 4000 if whose(r).get('lead') else 900), 4100)}" for r in list(latest.values())[-14:]), "</reports>"]
         runs = [c for c in s["checks"] if c.get("pass")]
         if len(runs) > 2:
             step = max(1, len(runs) // 16)
@@ -734,7 +736,7 @@ def status(p):
     for what in ("scout", "teller"):
         own = [c for c in calls if c["what"] == what]
         usd = sum(c.get("usd") or 0 for c in own)
-        print(f"  {what}: {len(own)} calls, {sum(c['in'] for c in own):,} tokens in, {sum(c['out'] for c in own):,} out" + (f", about US${usd:.2f}" if usd else ""))
+        print(f"  {what}: {len(own)} call{'s' if len(own) != 1 else ''}, {sum(c['in'] for c in own):,} tokens in, {sum(c['out'] for c in own):,} out" + (f", about US${usd:.2f}" if usd else ""))
 
 
 def main():

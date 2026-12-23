@@ -16,6 +16,7 @@ Item keys: t (ISO 8601 with offset), lane, kind, and per kind
 Batch.lanes have a name, a state (running, done or failed), times and the model; a failed one has "why", in the words of cause(); the lead's lane also has "models", all that ever wrote in it. Batch.folders are the folders the harness itself names: where a session works, where it keeps attachments. record.py takes files only from
 those and from folders the run writes in. opts["hide"] takes denied words out of a name before a lane is called after it.
 """
+import copy
 import importlib
 import os
 import re
@@ -141,7 +142,7 @@ def parse(spec):
 
 def read(spec, cursor=None, opts=None):
     kind, ref = parse(spec)
-    return importlib.import_module(f"{__name__}.{HARNESSES[kind]}").read(ref, dict(cursor or {}), opts or {})
+    return importlib.import_module(f"{__name__}.{HARNESSES[kind]}").read(ref, copy.deepcopy(cursor or {}), opts or {})  # a reader that fails half-way must not have moved the mark
 
 
 def detect(env=os.environ):

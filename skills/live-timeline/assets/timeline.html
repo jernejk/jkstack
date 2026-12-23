@@ -1979,6 +1979,8 @@ async function loadExtra(signal) {
     try {
       const r = await fetch(`live/${k}.json`, { cache: 'no-cache', signal });
       missing[k] = !r.ok;
+      // A file that is gone belonged to the run before this one (init.py --force). Any other failure keeps the last good copy.
+      if (r.status === 404 && k in extra) { delete extra[k]; delete extraText[k]; changed = true; }
       if (!r.ok) return;
       const text = await r.text();
       if (text !== extraText[k]) { extra[k] = JSON.parse(text); extraText[k] = text; changed = true; }

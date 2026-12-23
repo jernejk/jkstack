@@ -120,9 +120,9 @@ def overview():
         out["front"] = {k: front[k] for k in ("v", "by", "asOf", "lenses", "hero", "outlook", "calls", "blocks", "captions", "told") if k in front}
     if pulse:
         told = {str(c.get("id", "")).split(".")[0] for c in front.get("calls") or []}  # a message nobody told yet has only its raw words
-        out["pulse"] = {**{k: pulse[k] for k in ("v", "asOf", "beat", "counts", "pace") if k in pulse},
-                        "run": {**fields(pulse.get("run") or {}, "title start end last state"), "prs": (pulse.get("run") or {}).get("prs") or []},
-                        "lanes": [fields(x, "id name short model lead state start end tools commits edits") for x in pulse.get("lanes") or []],
+        out["pulse"] = {**{k: pulse[k] for k in ("v", "asOf", "beat", "counts", "pace", "left") if k in pulse},
+                        "run": {**fields(pulse.get("run") or {}, "title start end last state stopped"), "prs": (pulse.get("run") or {}).get("prs") or []},
+                        "lanes": [fields(x, "id name short model lead state why start end tools commits edits") for x in pulse.get("lanes") or []],
                         "you": [{**fields(y, "id t last"), "after": y.get("after") or {}} for y in pulse.get("you") or [] if y.get("id") in told],
                         "ships": [fields(x, "t kind") for x in pulse.get("ships") or []]}
     if media:
@@ -231,7 +231,7 @@ def export(page, destination, text=False):
         beside(extra, destination)
     elif extra:
         inside(extra)
-    scripts = [html.split("<script>", 1)[1].split("</script>", 1)[0], *(s for own in (extra.get("html") or {}).values() for s in re.findall(r"<script>(.*?)</script>", own, re.S))]
+    scripts = [html.split("<script>", 1)[1].split("</script>", 1)[0], *(s for own in (extra.get("html") or {}).values() for s in re.findall(r"<script\b[^>]*>(.*?)</script\s*>", own, re.S | re.I))]
     allow = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'" for s in scripts)
     files = "data: 'self' file:" if folder else "data:"
     policy = f"default-src 'none'; script-src {allow}; style-src 'unsafe-inline'; img-src {files}; " + (f"media-src {files}; " if folder else "") + "base-uri 'none'; form-action 'none'"

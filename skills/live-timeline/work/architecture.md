@@ -15,7 +15,7 @@ For understanding, redesigning or refactoring a system. There are rarely screens
 
 **How close to done:** starting while the map still changes with every file read; building while parts move; finishing when the old path has no callers. An analysis is done when new files stop changing the map.
 
-**Blocks that fit:** `diagram` first, with `state` on every node and edge that moved, so the page can switch between before and after. `decision` for each fork in the road, `table` for options against the same questions, `steps` for the order of the move, `numbers` for what got simpler, `code` for the new boundary, `open` for what was not read or proven.
+**Blocks that fit:** `diagram` first, with `state` on every node and edge that moved. As soon as one is `new` or `gone`, the page can switch between before and after. `decision` for each fork in the road, `table` for options against the same questions, `steps` for the order of the move, `numbers` for what got simpler, `code` for the new boundary, `open` for what was not read or proven.
 
 **Done looks like:** one diagram a newcomer understands in a minute, three decisions with their reasons, the first step anybody can take on Monday, and the risk that worries the author most.
 

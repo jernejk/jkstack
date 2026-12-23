@@ -27,6 +27,7 @@ BASE_BLOCKED = r"(^|/)private/|^/|^~|^file:|\.\./"
 GENERIC = {"the", "and", "pty", "ltd", "inc", "group", "holdings", "trust", "family", "fund", "funds", "test", "data"}
 CODES = frozenset("advice batch better causedBy chapter env k kind lenses phase pushed raw role sha side state status thread tone type v verdict view".split())  # fields of the page's own words and ids
 OURS = re.compile(r"[aceyr]\d+(\.\d+)?|\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)|live/media/a\d+-[0-9a-f]{8}[\w.-]*")  # an id, a time or a file name that the tools made
+MARKED = frozenset("a after asOf at before end file full id image images items lane last made media mate path proof prs since src start supersedes t thumb time until updated versus y".split())  # fields that hold such an id, time or name; the same letters in any other field are somebody's words
 NUMBERS = frozenset("value of from to x y".split())  # fields whose number somebody chose to show
 RAW = ("title", "summary", "why", "ask")  # fields that may hold words copied as somebody wrote them; an event's "raw" names those that do
 MARKS = 2  # the version of keeper/record.json from which on the recorder writes "raw" into the events
@@ -197,7 +198,7 @@ def denied(value, cfg):
         if isinstance(v, (dict, list)):
             for k, x in v.items() if isinstance(v, dict) else [(key, x) for x in v]:
                 yield from texts(x, k)
-        elif isinstance(v, str) and key not in CODES and not OURS.fullmatch(v) or key in NUMBERS and type(v) in (int, float):
+        elif isinstance(v, str) and key not in CODES and not (key in MARKED and OURS.fullmatch(v)) or key in NUMBERS and type(v) in (int, float):
             yield str(v)
     return {unsigned(m[0]).lower() for text in texts(value) for form in {text, unquote(text)} for way in {seen(form), signed(form)} for m in rx.finditer(way)} if rx else set()
 
@@ -213,7 +214,7 @@ def hider(cfg):
             return {k: hide(x, k) for k, x in v.items()}
         if isinstance(v, list):
             return [hide(x, key) for x in v]
-        if isinstance(v, str) and key not in CODES and not OURS.fullmatch(v):
+        if isinstance(v, str) and key not in CODES and not (key in MARKED and OURS.fullmatch(v)):
             text = ENCODED.sub(address, v)
             if text == v and not holds(rx, v):
                 return v
