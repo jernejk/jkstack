@@ -78,6 +78,7 @@ button.ov-frame{cursor:zoom-in}
 .ov-mins{display:flex;gap:5px}
 .ov-mins button{flex:1;min-height:32px;border:1px solid var(--line2);border-radius:7px;font-size:13px;font-weight:600;text-align:center;color:var(--tx2)}
 .ov-mins button[aria-pressed="true"]{background:var(--tx);color:var(--bg);border-color:var(--tx)}
+@media(pointer:coarse){.ov-mins{flex-wrap:wrap} .ov-mins button{flex:1 0 44px;min-height:42px}}
 .ov-say{display:flex;gap:10px;align-items:flex-start;padding-top:7px;border-top:1px solid var(--line)}
 .ov-say span{flex:1;min-width:0} .ov-say .ib{flex:none;width:34px;height:34px;margin:-4px -6px 0 0}
 .ov-opt pre{margin:0;font:12.5px/1.45 var(--sans);white-space:pre-wrap;color:var(--tx3);border-left:2px solid var(--line2);padding-left:9px}

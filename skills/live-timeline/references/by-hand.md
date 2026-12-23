@@ -10,7 +10,7 @@ python3 "$SKILL_DIR/scripts/init.py" ./work --title "Catalogue import" --owner S
   --lanes "main:Main lane,check:Check lane" --budget 50 --tz UTC --lead-log LEAD-LOG.md
 ```
 
-`--empty` leaves out the starter chapter and event, for a story that began earlier. `--upgrade` refreshes the page and the scripts and keeps the feed and the config. `--force` starts over; only when asked.
+`--empty` leaves out the starter chapter and event, for a story that began earlier. `--upgrade` refreshes the page and the scripts and keeps the feed and the config. `--force` starts over, only when asked: the earlier page and record move into `timeline-before-<time>/`.
 Inside T3 Code the lead's thread is linked from "Needs you" and its subagents are watched; `--no-t3` turns that off. `[thread: <id>]` on a lane's `[start]` line links that lane to its own thread.
 
 ## Configure `live/keeper/config.json`
@@ -19,7 +19,7 @@ Inside T3 Code the lead's thread is linked from "Needs you" and its subagents ar
 - `sources`: globs for other logs, relative to the work folder, or absolute paths. `exclude` filters them; `private/` is always excluded. Everything that matches is read by the keeper's model, so never point it at a home folder. `jsonlDropKeys` trims bulky fields; it does not find secrets.
 - `statOnly`: globs for big outputs. Only that they appeared, changed or went away is reported.
 - `spend.sources`: text files with a regular expression that captures the amount. The headline adds them up on every patch. The budget is shown, not enforced; whoever runs the work enforces it.
-- `deny`: words and phrases that must never reach the feed. A backstop: it cannot see pictures.
+- `deny`: `phrases`, `wordsFile` or `wordsFromDirs`: what must never reach the page, an export or a prompt; `init.py --deny FILE` sets it. A list that cannot be read stops the recording. A backstop: it cannot see pictures.
 - `t3`: `root` and `titles` choose the threads to watch, `quietAfterMin` when silence counts as news. Leave `root` empty when more than two helpers are active: each would wake the keeper at once.
 
 ## Seed it

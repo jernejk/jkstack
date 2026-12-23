@@ -2,7 +2,8 @@
 releases and open questions. It keeps Live, Detail and Story useful at no cost; tell.py adds the beats that need judgement.
 
 record.py calls update() after a pass when keeper/config.json says "record": {"feed": true}. Everything goes in through patch.py, and
-state["feed"] remembers which event belongs to which lane, message or release, so nothing is told twice.
+state["feed"] remembers which event belongs to which lane, message or release, so nothing is told twice. state["raw"] remembers the words
+that were copied from somebody's message, so that export.py can leave them out.
 """
 import json
 import re
@@ -62,15 +63,27 @@ def brief(name, lid):
     return name if len(name) <= 12 else out if len(out) >= 4 else lid[:12]
 
 
-def build(s, data):
-    """The patch for what the feed does not say yet, and the keys its new events stand for."""
+def build(s, data, hide=lambda v: v):
+    """The patch for what the feed does not say yet, and for each ref in it what to note once it is installed."""
     known, out, keys = s.setdefault("feed", {}), {"events": [], "edit": {}, "addLanes": [], "lanes": {}}, {}
     have = {x["id"]: x for x in data.get("lanes") or []}
     owner = next((x["id"] for x in have.values() if x.get("human")), None)
+    taken = set(filter(None, known.values()))
+
+    def note(key, eid, event):
+        known[key] = eid
+        if key.startswith(("y", "end:", "ask:")):  # somebody's own words; export.py leaves out each field that nobody rewrote
+            s.setdefault("raw", {})[eid] = {k: event[k] for k in ("title", "summary", "why", "ask") if event.get(k)}
 
     def add(key, **event):
+        event, loose = hide(event), key.startswith(("end:", "ship:"))  # the scout may have given these another kind
+        for e in data["events"]:  # already told by a pass that was killed before it could note so
+            if e["id"] not in taken and e["lane"] == event["lane"] and at(e["time"]) == at(event["time"]) and (e["kind"] == event["kind"] or loose and e["kind"] not in ("start", "nudge", "blocked")):
+                taken.add(e["id"])
+                note(key, e["id"], event)
+                return e["id"]
         ref = f"r{len(out['events'])}"
-        keys[ref] = key
+        keys[ref] = lambda eid: note(key, eid, event)
         out["events"].append({"ref": ref, **{k: v for k, v in event.items() if v}})
         return "@" + ref
 
@@ -79,8 +92,8 @@ def build(s, data):
         name = lane.get("short") or lane.get("name") or lid
         model = str(lane.get("model") or "")[:32]
         if lid not in have:
-            out["addLanes"].append({k: v for k, v in {"id": lid, "name": name, "short": brief(name, lid), "status": "running" if busy else "done", "model": model,
-                                                      "thread": lane.get("thread")}.items() if v})
+            out["addLanes"].append(hide({k: v for k, v in {"id": lid, "name": name, "short": brief(name, lid), "status": "running" if busy else "done", "model": model,
+                                                           "thread": lane.get("thread")}.items() if v}))
         elif have[lid].get("status") != ("running" if busy else "done"):
             out["lanes"][lid] = "running" if busy else "done"
         if lane.get("lead"):
@@ -113,17 +126,17 @@ def build(s, data):
     for key, eid in list(known.items()):
         if key.startswith("ask:") and key not in asks and eid:
             out["edit"][eid] = {"state": "cleared"}
-            keys[f"clear {eid}"] = key
+            keys[f"clear {eid}"] = lambda _, key=key: known.update({key: None})
     return out, keys
 
 
-def update(s, state):
+def update(s, state, hide=lambda v: v):
     """Bring live/events.json up to date with the record. Returns how many events were added, or -1 when the patch was refused."""
     try:
         data = json.loads(FEED.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return -1
-    out, keys = build(s, data)
+    out, keys = build(s, data, hide)
     run, head = data.get("run") or {}, (data.get("headline") or {}).get("status") or {}
     start = s["run"].get("start")
     change = {}
@@ -146,14 +159,9 @@ def update(s, state):
     except SystemExit as exc:
         print(f"warn: the feed was not updated: {exc}")
         return -1
-    said = {e["ref"]: e.get("summary") for e in out.get("events") or []}
-    for ref, key in keys.items():
-        if ref.startswith("clear "):
-            s["feed"][key] = None
-        elif ref in refs:
-            s["feed"][key] = refs[ref]
-            if key.startswith(("y", "end:", "ask:")):
-                s.setdefault("raw", {})[refs[ref]] = said[ref]  # somebody's own words; export.py leaves them out as long as nobody rewrote them
+    for ref, done in keys.items():
+        if ref in refs or ref.startswith("clear "):
+            done(refs.get(ref))
     return len(out.get("events") or [])
 
 

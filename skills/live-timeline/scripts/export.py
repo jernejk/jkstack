@@ -7,12 +7,15 @@
 
 It holds what the page shows and nothing else. Left out: the owner's messages beyond the words the page quotes, what the helpers wrote,
 raw questions, evidence links, event attachments, keeper files and everything in the vault that is not on the page.
+Every file is opened the way serve.py opens it, never through a link, so nothing from outside the run's folder gets in.
 Read the copy before you share it: names, decisions and pictures are still in it.
 """
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,6 +23,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import serve
 import validate
 
 LIVE = Path(__file__).resolve().parent
@@ -34,10 +38,44 @@ def fields(record, keys):
     return {k: record[k] for k in keys.split() if k in record and isinstance(record[k], (str, int, float))}
 
 
-def story(source, raw=None):
+@contextlib.contextmanager
+def opened(ref, folder=None):
+    """A file under the run's folder (or another one): a regular file that no link leads to, as the server would open it, else None."""
+    root = serve.open_root(folder or LIVE.parent)
+    try:
+        fd = serve.open_under(root, ref.split("/"))
+        if fd is None:
+            yield None
+        else:
+            with os.fdopen(fd, "rb") as f:
+                yield f
+    finally:
+        if serve.SAFE_OPEN:
+            os.close(root)
+
+
+def take(ref, folder=None):
+    with opened(ref, folder) as f:
+        return f.read() if f else None
+
+
+def unsaid(event, row, raw, said, owner):
+    """The row without the words the recorder copied from a message, a report or a question: every field that still says them goes. A message
+    keeps the words the page quotes from it as its title."""
+    was = raw.get(event["id"])
+    if not was:
+        return row
+    was = was if isinstance(was, dict) else {k: event.get(k) for k in ("title", "summary", "why", "ask")}
+    row = {k: v for k, v in row.items() if k not in ("summary", "why", "ask") or v != was.get(k)}
+    if event["kind"] == "nudge" and row["title"] == was.get("title"):
+        row["title"] = said.get(event["id"]) or f"A message from {owner}"
+    return {"summary": "", **row}
+
+
+def story(source, raw=None, said=None):
     """Keep only display fields. In particular, never serialize the raw feed or its keeper metadata.
-    raw: {event id: words the recorder copied from a message}; while an event still says exactly that, only its title goes along."""
-    run, raw = source["run"], raw or {}
+    raw: {event id: the fields the recorder copied}; said: {event id: the words the Overview quotes from that message}."""
+    run, raw, said = source["run"], raw or {}, said or {}
     validate.when(source["updated"])
     gone = {e["supersedes"] for e in source["events"] if e.get("supersedes")}
     visible = {e["id"] for e in source["events"]} - gone
@@ -61,8 +99,7 @@ def story(source, raw=None):
         if event["id"] not in visible:
             continue
         row = fields(event, "id time lane kind importance chapter title summary why ask state updated model end")
-        if event["id"] in raw and event.get("summary") == raw[event["id"]]:
-            row = {**{k: v for k, v in row.items() if k not in ("why", "ask")}, "summary": row["title"]}
+        row = unsaid(event, row, raw, said, run.get("owner") or "the owner")
         row["choices"] = [validate.choice_label(c) for c in event.get("choices", [])]
         row["causedBy"] = [x for x in event.get("causedBy", []) if x in visible]
         row["numbers"] = [fields(n, "label value unit of") for n in event.get("numbers", [])]
@@ -72,10 +109,24 @@ def story(source, raw=None):
 
 def read(name):
     try:
-        data = json.loads((LIVE / name).read_text(encoding="utf-8"))
+        data = json.loads(take(f"live/{name}") or b"{}")
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def copied(cfg, front):
+    """(raw, said) for story(). Without the note of what was copied nobody can tell a message from the story, so then there is no copy."""
+    state = read("keeper/record.json")
+    raw, feed = state.get("raw"), state.get("feed") or {}
+    if (cfg.get("record") or {}).get("feed") and not isinstance(raw, dict):
+        raise ValueError("live/keeper/record.json does not say which words of the feed were copied from messages. Run live/record.py, then try again")
+    said = {}
+    for call in front.get("calls") or []:
+        event = feed.get(str(call.get("id", "")).split(".")[0])
+        if event and call.get("said"):
+            said.setdefault(event, f"“{call['said']}”")
+    return raw, said
 
 
 def overview():
@@ -95,8 +146,9 @@ def overview():
         out["media"] = {"v": 1, "backedUp": media.get("backedUp", 0), "items": [i for i in media.get("items") or [] if FILE.fullmatch(str(i.get("src", "")))]}
     out["html"] = {}
     for b in front.get("blocks") or []:
-        if b.get("type") == "html" and OWN.fullmatch(str(b.get("src", ""))) and (LIVE.parent / b["src"]).is_file():
-            out["html"][b["src"]] = (LIVE.parent / b["src"]).read_text(encoding="utf-8")
+        body = take(b["src"]) if b.get("type") == "html" and OWN.fullmatch(str(b.get("src", ""))) else None
+        if body is not None:
+            out["html"][b["src"]] = body.decode("utf-8")
     return out
 
 
@@ -120,15 +172,15 @@ def inside(extra):
                 ref = item.get(field)
                 if not ref or ref in files or (field == "src" and (item["kind"] != "image" or item["id"] not in first)):
                     continue
-                path = LIVE.parent / ref
-                if not FILE.fullmatch(ref) or not path.is_file() or path.is_symlink():
+                data, path = take(ref) if FILE.fullmatch(ref) else None, Path(ref)
+                if data is None:
                     continue
                 if width and ffmpeg and path.suffix != ".gif":
-                    small = Path(tmp) / path.name
-                    if subprocess.run([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(path), "-vf", f"scale='min({width},iw)':-2", "-q:v", "4", str(small)],
-                                      capture_output=True).returncode == 0 and small.stat().st_size < path.stat().st_size:
-                        path = small
-                data = path.read_bytes()
+                    big, small = Path(tmp) / f"big{path.suffix}", Path(tmp) / f"small{path.suffix}"
+                    big.write_bytes(data)
+                    if subprocess.run([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(big), "-map_metadata", "-1", "-vf", f"scale='min({width},iw)':-2", "-q:v", "4", str(small)],
+                                      capture_output=True).returncode == 0 and small.stat().st_size < len(data):
+                        data = small.read_bytes()
                 if len(data) * 4 / 3 > left:
                     continue
                 left -= len(data) * 4 // 3
@@ -140,28 +192,33 @@ def inside(extra):
 
 
 def beside(extra, folder):
-    """Copy what the page shows into the folder, clips and sound included."""
-    copied = 0
-    for item in (extra.get("media") or {}).get("items", []):
-        for ref in (item.get("src"), item.get("thumb")):
-            src = LIVE.parent / ref if ref and FILE.fullmatch(ref) else None
-            dst = folder / "media" / Path(ref).name if src else None
-            if src and src.is_file() and not src.is_symlink() and not dst.exists():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, dst)
-                copied += 1
-    extra["files"] = {r: f"media/{Path(r).name}" for i in (extra.get("media") or {}).get("items", []) for r in (i.get("src"), i.get("thumb")) if r and FILE.fullmatch(r)}
-    return copied
+    """Copy what the page shows into the folder, clips and sound included. The page then names only what was copied."""
+    files = {}
+    for ref in {r for i in (extra.get("media") or {}).get("items", []) for r in (i.get("src"), i.get("thumb")) if r and FILE.fullmatch(r)}:
+        with opened(ref) as f:
+            if f:
+                target = folder / "media" / Path(ref).name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as out:
+                    shutil.copyfileobj(f, out)
+                files[ref] = f"media/{target.name}"
+    extra["files"] = files
 
 
 def check():
+    """(the config, the feed) when the feed passes every check, deny list included."""
     cfg = json.loads(validate.CONFIG.read_text(encoding="utf-8"))
     deny = cfg.get("deny") or {}
     if deny.get("wordsFile"):
         Path(deny["wordsFile"]).expanduser().read_text(encoding="utf-8")
     for directory in deny.get("wordsFromDirs", []):
         list(Path(directory).expanduser().iterdir())
-    errors, _, source = validate.check(LIVE / "events.json", cfg)
+    feed = take("live/events.json")
+    if feed is None:
+        raise ValueError("live/events.json is not a regular file in this folder")
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "events.json").write_bytes(feed)
+        errors, _, source = validate.check(Path(tmp) / "events.json", cfg)
     if errors:
         raise ValueError(f"feed failed validation ({len(errors)} errors). Run live/validate.py locally")
     return cfg, source
@@ -182,14 +239,15 @@ def export(page, destination, text=False):
         raise ValueError("--text makes one .html file")
     if destination.exists():
         raise ValueError(f"{destination} is there already; choose a new name")
-    out, extra = story(source, read("keeper/record.json").get("raw")), overview()
+    extra = overview()
+    out = story(source, *copied(cfg, extra.get("front") or {}))
     if text:
         extra = {k: v for k, v in extra.items() if k in ("front", "pulse")}
     if extra.get("front") or extra.get("pulse") or extra.get("media"):
         if denied(cfg, json.dumps(extra, ensure_ascii=False)):
             raise ValueError("the Overview or a lane name holds a denied term (deny list in keeper/config.json)")
         out["extra"] = extra
-    html = page.read_text(encoding="utf-8")
+    html = (take(page.name, page.absolute().parent) or b"").decode("utf-8")
     if html.count(MARKER) != 1 or html.count("<script>") != 1:
         raise ValueError("expected a current live page. Upgrade the run first")
     if folder:

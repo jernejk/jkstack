@@ -12,6 +12,9 @@ Item keys: t (ISO 8601 with offset), lane, kind, and per kind
   ask     text, open                   a question or approval that waits on the owner
   plan    steps [{text, state}]        the agent's own to-do list
   note    text                         compaction, interruption, usage limit
+
+Batch.folders are the folders the harness itself names: where a session works, where it keeps attachments. record.py takes files only from
+those and from folders the run writes in. opts["hide"] takes denied words out of a name before a lane is called after it.
 """
 import importlib
 import os
@@ -24,7 +27,7 @@ GUIDES = {"t3": "harnesses/t3-code.md", "claude": "harnesses/claude-code.md", "c
 
 class Batch:
     def __init__(self, cursor):
-        self.items, self.cursor, self.lanes, self.run = [], cursor, {}, {}
+        self.items, self.cursor, self.lanes, self.run, self.folders = [], cursor, {}, {}, []
 
     def add(self, t, lane, kind, **kw):
         if t:
@@ -96,6 +99,11 @@ def short(name, common=()):
     out = re.sub(r"(\s+(of|on|for|the|a|an|in|to|with|and|from|at|by))+$", "", out, flags=re.I)  # left over when the run's name went
     out = out[:1].upper() + out[1:]
     return out if len(out) <= 34 else out[:33].rsplit(" ", 1)[0].rstrip(" ,.·") + "…"
+
+
+def clean(opts):
+    """The function that hides denied words in a name; the recorder passes it."""
+    return opts.get("hide") or (lambda text: text)
 
 
 def parse(spec):

@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import Batch, owner_text, slug
+from . import Batch, clean, owner_text, slug
 
 
 def homes():
@@ -59,11 +59,10 @@ def read(ref, cursor, opts):
     files = cursor.setdefault("files", {})
     lead = files.setdefault(str(path), {"lane": "lead"})
     info = meta(path)
-    if info.get("cwd"):
-        batch.run["cwd"] = info["cwd"]
+    batch.folders += filter(None, [info.get("cwd"), *(f"{home}/generated_images" for home in homes())])
     _file(batch, path, lead, True, None)
     for child, name in children(path, info.get("id"), files):
-        files[str(child)] = {"lane": slug(name, {f["lane"] for f in files.values()}), "name": name}
+        files[str(child)] = {"lane": slug(clean(opts)(name), {f["lane"] for f in files.values()}), "name": clean(opts)(name)}
     for key, me in list(files.items()):
         if me is not lead and Path(key).is_file():
             _file(batch, Path(key), me, False, me.get("name"))
@@ -90,6 +89,8 @@ def _file(batch, path, me, lead, name):
             me["end"] = t
             if r["type"] == "turn_context":
                 me["model"], me["cwd"] = p.get("model") or me.get("model"), p.get("cwd") or me.get("cwd")
+                if me["cwd"] and me["cwd"] not in batch.folders:
+                    batch.folders.append(me["cwd"])
             elif p.get("type") == "task_started":
                 me["busy"] = True
             elif p.get("type") in ("task_complete", "turn_aborted"):

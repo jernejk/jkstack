@@ -45,6 +45,8 @@ html,body{margin:0;padding:0;background:transparent}
 .app{position:relative;background:var(--bg);color:var(--tx);font:14px/1.45 var(--sans);-webkit-text-size-adjust:100%;overflow-wrap:break-word}
 .app *,.app *::before,.app *::after{box-sizing:border-box}
 :where(.app) :is(button,input,select,textarea){font:inherit;color:inherit}
+/* Safari on a Mac draws a native menu 23 px high whatever else is set. So it is drawn here, with an arrow of two small slopes. */
+.app .body select{-webkit-appearance:none;appearance:none;padding-right:26px;background-image:linear-gradient(45deg,transparent 50%,var(--tx2) 50%),linear-gradient(135deg,var(--tx2) 50%,transparent 50%);background-position:right 14px center,right 9px center;background-size:5px 5px;background-repeat:no-repeat}
 :where(.app) button{cursor:pointer;background:none;border:0;padding:0;text-align:inherit}
 :where(.app) a{color:var(--accent)}
 :where(.app) :is(h1,h2,h3,p){margin:0}
@@ -512,10 +514,10 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .m-live .panes.latest .mapbox,.m-live .panes.latest .lbody,.m-live .panes:not(.latest) .stream,.m-live .splitb{display:none}
 .m-live .ltabs button{flex:1 0 auto}
 .m-live .sh{padding-top:2px;padding-bottom:2px}
-.m-live .lens{padding:3px 10px 2px 12px}
+.m-live .lens{padding:0 10px 0 12px}
 .m-live .chh{padding-top:4px;padding-bottom:4px}
 .m-live .row:not(.i3):not(.open) .rs{display:none}
-.m-live .row{padding-top:6px;padding-bottom:6px}
+.m-live .row{padding-top:5px;padding-bottom:5px}
 .m-live .ltabs button{min-height:40px}
 }
 .m-detail .qbar{display:none}
@@ -1425,7 +1427,7 @@ function metricDelta(m) {
 const tally = (count, kinds = ['breakthrough', 'success', 'fail', 'blocked', 'review', 'nudge']) =>
   kinds.filter(k => count[k]).map(k => `<span class="tl" title="${count[k]} ${esc(KIND[k].group.toLowerCase())}">${glyph(k)}<b class="num">${count[k]}</b></span>`).join('');
 const kindLabel = (k, R) => k === 'nudge' ? `${R.owner} call` : KIND[k].label;
-const since = t => `<span data-since="${t}">${fmt.dur(clockNow() - t)}</span>`;
+const since = t => +t ? `<span data-since="${+t}">${fmt.dur(clockNow() - t)}</span>` : '';
 function headCells(R) {
   const h = R.headline, out = [];
   const pr = h.progress;

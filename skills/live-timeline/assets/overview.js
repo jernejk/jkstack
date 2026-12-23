@@ -10,7 +10,7 @@
   const arr = v => Array.isArray(v) ? v : v == null ? [] : [v];
   const txt = v => typeof v === 'string' || typeof v === 'number' ? String(v) : '';
   const T = v => { const t = Date.parse(v); return Number.isNaN(t) ? null : t; };
-  const plural = (n, one, many = one + 's') => `${n.toLocaleString('en-AU')} ${n === 1 ? one : many}`;
+  const plural = (n, one, many = one + 's') => { n = +n || 0; return `${n.toLocaleString('en-AU')} ${n === 1 ? one : many}`; };
   const MEDIA_PATH = /^live\/(media|thumbs|full|shots)\/[\w.-]+$/;
   const mins = m => { m = Math.round(m); if (m < 60) return `${m} min`; const h = Math.floor(m / 60), r = m % 60; return h >= 10 || !r ? `${Math.round(m / 60)} h` : `${h} h ${r} min`; };
   // A guess reads as a guess: 5 min steps below an hour, quarters below three, then whole hours.
@@ -90,7 +90,7 @@
     const st = R.headline.status || {};
     const title = txt(h.headline) || (st.text && st.text !== 'Starting' ? txt(st.text) : '') || R.run.title;
     const lede = txt(h.lede) || R.digest.join(' ') || txt(st.note && st.note !== 'Timeline set up' ? st.note : '') || word;
-    const facts = arr(h.facts).filter(f => f && f.label).slice(0, 5);
+    const facts = arr(h.facts).filter(f => f && f.label).slice(0, 5).map(({ value, from, label }) => ({ value, from, label }));
     const links = [...arr(h.links), ...(h.links ? [] : arr(P.run && P.run.prs).map(u => ({ label: 'Pull request ' + (/\d+$/.exec(txt(u.url || u)) || [''])[0], url: u.url || u })))].map(l => ({ label: txt(l && l.label), url: web(l && l.url) })).filter(l => l.label && l.url).slice(0, 5);
     const at = (over && (T(P.run && P.run.end) || T(P.run && P.run.last) || R.end)) || T(F.asOf) || T(P.asOf) || R.updated || R.end;
     return `<section class="ov-hero ${m ? '' : 'solo'}" id="ov-top">
@@ -115,27 +115,30 @@ ${links.length ? `<p class="ov-links">${links.map((l, i) => `<a class="btn ${i ?
   const WRAP = 'Please wrap up now with what already works. Start nothing new. Merge only what is finished and checked, note what is left out, and show me the result.';
   function outlook() {
     if (done()) return '';
-    const o = F.outlook || {}, p = P.pace || {}, at = T(F.outlook && F.outlook.low ? o.at || F.asOf : P.asOf) || clockNow(), gone = Math.max(0, (clockNow() - at) / 6e4);
+    // An outlook whose last minute has passed was wrong: the recorder's own range takes over, and of the outlook only the choices stay.
+    const told = F.outlook || {}, p = P.pace || {}, over = +told.high > 0 && clockNow() >= (T(told.at || F.asOf) || clockNow()) + told.high * 6e4, o = over ? { options: told.options } : told;
+    const at = T(o.low ? o.at || F.asOf : P.asOf) || clockNow(), gone = Math.max(0, (clockNow() - at) / 6e4);
     let low = +o.low || +p.low || 0, high = +o.high || +p.high || 0;
     if (!low && !high && !o.why && !p.phase) return '';
+    const range = low && high;
     low = Math.max(5, low - gone); high = Math.max(low * 1.3, 15, high - gone);
     const raw = o.phase || p.phase, phase = PHASE[raw] ? raw : raw === 'waiting' || raw === 'quiet' ? 'steady' : 'building', i = PHASES.indexOf(phase);
     const clock = m => { const t = clockNow() + m * 6e4, d = fmt.dayKey(t) === fmt.dayKey(clockNow()); return d ? fmt.time(t) : fmt.dayTime(t); };
     const lo = Math.log(5), hi = Math.log(Math.max(1440, high * 1.25)), x = m => Math.max(0, Math.min(100, (Math.log(Math.max(5, m)) - lo) / (hi - lo) * 100));
     const ticks = [15, 60, 180, 480, 1440, 2880].filter(m => x(m) < 99 && x(m) > 3), a = x(low), b = x(high);
     const wait = arr(P.asks).length || R.asks.length || raw === 'waiting';
-    const says = wait ? 'It is waiting on you.' : raw === 'quiet' ? `Nothing recorded for ${mins((clockNow() - T(P.run.last)) / 6e4)}.` : `Done in ${loose(low).replace(/ /g, '\u00a0')} to ${loose(high).replace(/ /g, '\u00a0')}, as a loose guess.`;
+    const says = wait ? 'It is waiting on you.' : raw === 'quiet' ? `Nothing recorded for ${mins((clockNow() - T(P.run.last)) / 6e4)}.` : !range ? over ? 'It takes longer than expected.' : 'Too early for a guess.' : `Done in ${loose(low).replace(/ /g, '\u00a0')} to ${loose(high).replace(/ /g, '\u00a0')}, as a loose guess.`;
     const basis = arr(p.basis).slice(0, 4), opt = o.options || {}, pick = txt(o.advice);
     const box = opt.box || {}, wrap = opt.wrap || {}, run = opt.run || {}, steer = arr(opt.steer).filter(s => s && s.say).slice(0, 3);
     const card = (id, title, body) => `<div class="ov-opt ${pick === id ? 'pick' : ''}"><h3>${title}${pick === id ? '<span class="ov-tag">Suggested</span>' : ''}</h3>${body}</div>`;
     const get = (g, s) => `${g ? `<p><b>You get</b> ${rich(g)}</p>` : ''}${s ? `<p><b>You give up</b> ${rich(s)}</p>` : ''}`;
-    if (box.minutes && !S.touched) S.minutes = +box.minutes;
+    if (+box.minutes > 0 && !S.touched) S.minutes = +box.minutes;
     const t3 = R.t3();
     return `<section class="ov-out ${wait ? 'wait' : ''}" id="ov-outlook" aria-label="Outlook">
 <ol class="ov-track">${PHASES.map((k, n) => `<li class="${n < i ? 'past' : n === i ? 'now' : ''}" ${n === i ? 'aria-current="step"' : ''}>${PHASE[k]}</li>`).join('')}</ol>
 <div class="ov-eta"><div><h2>${esc(says)}</h2>${o.why ? `<p class="why">${rich(o.why)}</p>` : ''}${o.heading ? `<p class="why"><b>Where it is heading:</b> ${rich(o.heading)}</p>` : ''}
 ${basis.length && !o.why ? `<ul>${basis.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</div>
-${low && high ? `<div class="ov-range" role="img" aria-label="Loose finish range: from ${clock(low)} to ${clock(high)}"><span class="rail"></span><span class="band" style="left:${a}%;width:${Math.max(3, b - a)}%"></span>
+${range ? `<div class="ov-range" role="img" aria-label="Loose finish range: from ${clock(low)} to ${clock(high)}"><span class="rail"></span><span class="band" style="left:${a}%;width:${Math.max(3, b - a)}%"></span>
 <span class="end" style="left:${Math.max(7, a)}%">${clock(low)}</span>${b - a > 14 ? `<span class="end" style="left:${Math.min(91, b)}%">${clock(high)}</span>` : ''}
 ${ticks.map(m => `<span class="tk" style="left:${x(m)}%">${m < 60 ? m + ' min' : m / 60 + ' h'}</span>`).join('')}<span class="fine">${esc(o.low && p.low && (o.low > p.low * 1.05 || o.high < p.high * .95) ? `Narrowed from ${loose(p.low)} to ${loose(p.high)}, the usual range at this point.` : 'From how long finished runs still had at this point; about 3 in 4 ended inside.')}</span></div>` : ''}</div>
 ${arr(o.left).length ? `<ul class="ov-left">${arr(o.left).filter(l => l && l.text).slice(0, 12).map(l => `<li class="${/^(done|doing|next|maybe)$/.test(l.state) ? l.state : 'next'}"><i></i><span>${rich(l.text)}</span></li>`).join('')}</ul>` : ''}
@@ -259,7 +262,9 @@ ${step('The cause', 'var(--sig)', b.cause && `<p>${rich(b.cause)}</p>`, 2)}${ste
     return ps.every((p, i) => p.k != null && (!i || p.k >= ps[i - 1].k)) ? ps : ps.map(p => ({ ...p, k: null }));
   }
   function drawTrend(el, b) {
-    const ps = points(b), w = Math.max(280, el.clientWidth), h = w < 500 ? 230 : 270, L = 8, r = 74, t = 34, bt = 30, unit = b.unit || (b.metric && R.metrics.find(m => m.name === b.metric)?.first.of ? '%' : b.metric && R.metrics.find(m => m.name === b.metric)?.unit) || '';
+    const ps = points(b);
+    if (ps.length < 2) return;
+    const w = Math.max(280, el.clientWidth), h = w < 500 ? 230 : 270, L = 8, r = 74, t = 34, bt = 30, unit = b.unit || (b.metric && R.metrics.find(m => m.name === b.metric)?.first.of ? '%' : b.metric && R.metrics.find(m => m.name === b.metric)?.unit) || '';
     const ys = ps.map(p => p.y).concat(b.target ? [+b.target.y] : []), lo0 = Math.min(...ys), hi0 = Math.max(...ys), pad = (hi0 - lo0 || Math.abs(hi0) || 1) * .16, lo = lo0 >= 0 && lo0 - pad < 0 ? 0 : lo0 - pad, hi = hi0 + pad;
     const few = ps.length <= 7, span = ps[ps.length - 1].k - ps[0].k, X = i => L + (span > 0 ? (ps[i].k - ps[0].k) / span : i / (ps.length - 1)) * (w - L - r), Y = v => t + (hi - v) / (hi - lo) * (h - t - bt), last = ps.length - 1;
     const above = (a, z) => { let m = h; for (let i = 0; i < last; i++) { const p = X(i), q = X(i + 1); if (q < a || p > z) continue; const at = x => Y(ps[i].y) + (Y(ps[i + 1].y) - Y(ps[i].y)) * (Math.max(p, Math.min(q, x)) - p) / (q - p || 1); m = Math.min(m, at(a), at(z)); } return m; };
@@ -319,8 +324,10 @@ ${ns.map(n => `<g class="nd ${st(n.state)}" data-st="${st(n.state)}">${n.note ? 
     const K = [['all', 'Everything'], ['video', 'Clips'], ['image', 'Pictures'], ['audio', 'Sound']].map(([k, l]) => [k, l, k === 'all' ? M.length : M.filter(m => m.kind === k).length]).filter(x => x[2]);
     if (!K.some(k => k[0] === S.kind)) S.kind = 'all';
     const list = M.filter(m => S.kind === 'all' || m.kind === S.kind).sort((a, b) => !!a.odd - !!b.odd || (done() ? (b.score || 0) - (a.score || 0) : 0) || T(b.t) - T(a.t)), cut = S.all ? list : list.slice(0, 12);
-    const kept = (LT.extra.media && LT.extra.media.backedUp) || 0;
-    return `<section class="ov-s wide" id="ov-made">${head({ title: 'Everything it made' }, kept > M.length ? `<span class="mut">${plural(M.length, 'pick')} here; all ${kept.toLocaleString('en-AU')} files are backed up</span>` : '')}
+    const kept = +(LT.extra.media && LT.extra.media.backedUp) || 0, away = P.left || {}, out = (+away.outside || 0) + (+away.big || 0);
+    const says = [kept > M.length ? `${plural(M.length, 'pick')} here; ${plural(kept, 'file')} backed up` : '',
+      out ? `${plural(out, 'file')} not backed up: ${[+away.outside ? `${+away.outside} outside its folders` : '', +away.big ? `${+away.big} over the size limits` : ''].filter(Boolean).join(', ')}` : ''].filter(Boolean).join(' · ');
+    return `<section class="ov-s wide" id="ov-made">${head({ title: 'Everything it made' }, says ? `<span class="mut">${says}</span>` : '')}
 ${K.length > 2 ? `<div class="ov-fl" role="group" aria-label="Show">${K.map(([k, l, n]) => `<button class="chip" data-act="ov-kind" data-k="${k}" aria-pressed="${S.kind === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>` : ''}
 <div class="ov-made">${cut.map(tile).join('')}</div>${list.length > cut.length ? `<p class="ov-links"><button class="btn" data-act="ov-all">Show all ${list.length}</button></p>` : ''}</section>`;
   }
@@ -384,11 +391,11 @@ ${links.length > 3 ? `<nav class="ov-nav" aria-label="On this page">${links.map(
   }
 
   /* wiring */
+  const block = (id, type) => arr(F.blocks).find(b => b && txt(b.id) === id && b.type === type) || {};
   function settle() { watchers.forEach(w => w.disconnect()); timers.forEach(clearInterval); watchers = []; timers = []; }
   function wire() {
     settle();
-    const find = id => arr(F.blocks).find(b => b && txt(b.id) === id);
-    const draw = () => { $$('[data-trend]', B).forEach(el => drawTrend(el, find(el.dataset.trend))); $$('[data-dia]', B).forEach(el => drawDiagram(el, find(el.dataset.dia))); place(); };
+    const draw = () => { $$('[data-trend]', B).forEach(el => drawTrend(el, block(el.dataset.trend, 'trend'))); $$('[data-dia]', B).forEach(el => drawDiagram(el, block(el.dataset.dia, 'diagram'))); place(); };
     draw();
     let w = B.clientWidth;
     const ro = new ResizeObserver(() => { if (Math.abs(B.clientWidth - w) > 8) { w = B.clientWidth; draw(); } });
@@ -400,7 +407,7 @@ ${links.length > 3 ? `<nav class="ov-nav" aria-label="On this page">${links.map(
     if (!wire.print) { wire.print = true; addEventListener('beforeprint', () => $$('.ov-step').forEach(s => s.classList.add('in'))); }
     $$('.ov-nav a', B).forEach(a => { const t = document.getElementById(a.dataset.id); if (t) spy.observe(t); }); watchers.push(spy);
     $$('[data-evo]', B).forEach(el => {
-      const id = el.dataset.evo, fs = arr((find(id) || {}).frames).filter(f => f && media(f.media));
+      const id = el.dataset.evo, fs = arr(block(id, 'evolution').frames).filter(f => f && media(f.media));
       if (calm.matches || S.evo[id] != null || S.auto[id] >= fs.length - 1 || fs.some(f => media(f.media).kind === 'video')) return;
       const eo = new IntersectionObserver(es => es.forEach(e => {
         if (!e.isIntersecting || el.dataset.on) return;
@@ -417,8 +424,9 @@ ${links.length > 3 ? `<nav class="ov-nav" aria-label="On this page">${links.map(
     Object.assign(o.style, { left: first.offsetLeft + 'px', width: first.offsetWidth + 'px', right: 'auto', top: first.offsetTop + 'px', bottom: 'auto', height: ax.offsetTop - first.offsetTop + 'px' });
   }
   function print(r) { R = r; compose(); return build(); }
-  // Clocks and the outlook move by themselves; everything else is worth a redraw.
-  const essence = h => h.replace(/data-since="\d+">[^<]*/g, '').replace(/<section class="ov-out[\s\S]*?<\/section>/, '').replace(/<b>So far<\/b><span class="num">[^<]*/, '');
+  // Clocks and the outlook move by themselves; everything else is worth a redraw. Trends and diagrams are drawn after the page, so their data counts too.
+  const drawn = () => JSON.stringify(arr(F.blocks).filter(b => b && /^(trend|diagram)$/.test(b.type)).map(b => [b, points(b)]));
+  const essence = h => drawn() + h.replace(/data-since="\d+">[^<]*/g, '').replace(/<section class="ov-out[\s\S]*?<\/section>/, '').replace(/<b>So far<\/b><span class="num">[^<]*/, '');
   function paintPage(html) { B.innerHTML = html; sig = essence(html); wire(); }
   function render(r, body) { B = body; settle(); paintPage(print(r)); }
   function refresh(r) {
@@ -460,8 +468,8 @@ ${links.length > 3 ? `<nav class="ov-nav" aria-label="On this page">${links.map(
     if (a === 'ov-copy') return void copy(t.dataset.say).then(ok => toast(ok ? 'Copied. Paste it in the thread.' : 'Copying is blocked here. Select the text instead.'));
     if (a === 'ov-min') { S.minutes = +t.dataset.m; S.touched = true; const c = t.closest('.ov-opt'); $$('.ov-mins button', c).forEach(b => b.setAttribute('aria-pressed', b === t)); $('[data-act="ov-copy"]', c).dataset.say = STOP(S.minutes); return; }
     if (a === 'ov-kind' || a === 'ov-all') { if (a === 'ov-all') S.all = true; else { S.kind = t.dataset.k; S.all = false; } const y = scrollY; $('#ov-made', B).outerHTML = made(); scrollTo(0, y); return; }
-    if (a === 'ov-evo') { S.evo[t.dataset.id] = +t.dataset.n; const el = t.closest('[data-evo]'), b = arr(F.blocks).find(x => txt(x.id) === t.dataset.id), x = $('.ov-film', el).scrollLeft; el.innerHTML = evo(b.id, arr(b.frames).filter(f => f && media(f.media))); $('.ov-film', el).scrollLeft = x; $$('.ov-film button', el)[S.evo[b.id]].focus({ preventScroll: true }); return; }
-    if (a === 'ov-side') { S.side[t.dataset.id] = t.dataset.k; const el = t.closest('[data-dia]'); drawDiagram(el, arr(F.blocks).find(b => txt(b.id) === t.dataset.id)); return; }
+    if (a === 'ov-evo') { S.evo[t.dataset.id] = +t.dataset.n; const el = t.closest('[data-evo]'), b = block(t.dataset.id, 'evolution'), x = $('.ov-film', el).scrollLeft; el.innerHTML = evo(b.id, arr(b.frames).filter(f => f && media(f.media))); $('.ov-film', el).scrollLeft = x; $$('.ov-film button', el)[S.evo[b.id]].focus({ preventScroll: true }); return; }
+    if (a === 'ov-side') { S.side[t.dataset.id] = t.dataset.k; const el = t.closest('[data-dia]'); drawDiagram(el, block(t.dataset.id, 'diagram')); return; }
     if (a === 'ov-go') { ev.preventDefault(); document.getElementById(t.dataset.id)?.scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); return; }
     if (a === 'ov-ch') { LT.setView('story'); LT.markChapter(t.dataset.id); setTimeout(() => { const c = document.querySelector(`[data-ch="${CSS.escape(t.dataset.id)}"]`); if (c) c.scrollIntoView({ block: 'start' }); }, 60); }
   }

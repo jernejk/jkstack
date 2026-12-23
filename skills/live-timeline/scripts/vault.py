@@ -9,8 +9,10 @@
   python3 live/vault.py pairs                 # the same view before and after, found by file name
 
 live/vault/ is private: whole files, one folder per day, never served. live/media/ is what the page may show: scaled pictures,
-clips a browser can play, posters and waveforms. record.py calls this for every file the run shows, reports, looks at or writes
-into a watched folder. On APFS, btrfs and XFS a backup is a copy-on-write clone and costs no space until the original changes.
+clips a browser can play, posters and waveforms. record.py calls this for what the run shows, reports, looks at or writes in its
+own folders, and for everything new in a watched one. On APFS, btrfs and XFS a backup is a copy-on-write clone and costs no space until the original changes.
+Limits, in keeper/config.json under "record": "maxMb" {"image": 25, "video": 500, "audio": 200} for one file, "maxGb" 20 for all of them.
+What a limit kept out is listed at the end of the first command.
 """
 import argparse
 import hashlib
@@ -24,6 +26,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import validate  # noqa: E402
+
 WORK = HERE.parent
 VAULT, MEDIA = HERE / "vault", HERE / "media"
 MANIFEST, PUBLIC = VAULT / "manifest.json", HERE / "media.json"
@@ -39,6 +45,18 @@ SIDE = [("before", re.compile(r"(^|[/_. -])(before|baseline|old|previous|orig(in
 
 def kind_of(path):
     return KIND_OF.get(Path(path).suffix.lower().lstrip("."))
+
+
+def looks_right(path, kind):
+    """True when the first bytes are those of a picture, a clip or a sound. A file's name proves nothing, and what is copied here may be shown."""
+    with open(path, "rb") as f:
+        b = f.read(16)
+    box = b[4:8]
+    if kind == "image":
+        return b.startswith((b"\x89PNG", b"\xff\xd8\xff", b"GIF8")) or (b[:4] == b"RIFF" and b[8:12] == b"WEBP") or (box == b"ftyp" and b[8:12] in (b"avif", b"avis", b"mif1"))
+    if kind == "video":
+        return b.startswith(b"\x1aE\xdf\xa3") or box in (b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip")
+    return b.startswith((b"ID3", b"OggS", b"fLaC", b"ADIF")) or (b[:4] == b"RIFF" and b[8:12] == b"WAVE") or box == b"ftyp" or (b[:1] == b"\xff" and b[1:2] >= b"\xe0")
 
 
 def load():
@@ -129,23 +147,25 @@ def odd_one(m):
 
 
 def differ(a, b):
-    """(how much two pictures differ, 0 to 255; how alike their composition is, -1 to 1). Same view and a big difference: worth a slider."""
+    """(how much two pictures differ, 0 to 255; how alike their composition is, 0 to 1), or None when nothing here can look at them.
+    Same view and a big difference: worth a slider. A light design turned dark keeps its composition, so the sign of the correlation does not count."""
     def tiny(i):
         at = ["-ss", str(round((i.get("sec") or 0) * .4, 2))] if i["kind"] == "video" else []
         return subprocess.run(["ffmpeg", "-v", "error", "-nostdin", *at, "-i", str(VAULT / i["file"]), "-frames:v", "1", "-vf", "scale=48:27:flags=area,format=rgb24", "-f", "rawvideo", "-"],
                               capture_output=True, timeout=60).stdout
     if not tool("ffmpeg") or a["kind"] == "audio":
-        return 0, 1
+        return None
     x, y = tiny(a), tiny(b)
     if not x or len(x) != len(y):
         return 0, 0
     mx, my = sum(x) / len(x), sum(y) / len(y)
     spread = (sum((p - mx) ** 2 for p in x) * sum((q - my) ** 2 for q in y)) ** .5
-    return round(sum(abs(p - q) for p, q in zip(x, y)) / len(x), 1), round(sum((p - mx) * (q - my) for p, q in zip(x, y)) / spread, 2) if spread else 0
+    return round(sum(abs(p - q) for p, q in zip(x, y)) / len(x), 1), round(abs(sum((p - mx) * (q - my) for p, q in zip(x, y)) / spread), 2) if spread else 0
 
 
 def pairs(m, most=8):
     """[(before, after)] of the same view: names that differ only in the word that says which is which, or one caption given to both.
+    Names can lie, so the two must also look alike and yet have changed; a caption that somebody gave to both is believed.
     Single frames before contact sheets, then the pair that changed most to the eye. Measured once and kept in the manifest."""
     found, odd = {}, odd_one(m)
     for i in m["items"]:
@@ -158,14 +178,15 @@ def pairs(m, most=8):
     both = [(x["before"], x["after"]) for x in found.values() if len(x) == 2]
     both.sort(key=lambda p: ((p[0].get("w"), p[0].get("h")) != (p[1].get("w"), p[1].get("h")), odd(p[1]), -max(HOW.get(x.get("how"), 1) for x in p), -p[1]["mtime"]))
     for a, b in [p for p in both if (p[1].get("versus") or [None])[0] != p[0]["id"]][:40]:
-        b["versus"] = [a["id"], *differ(a, b)]
-    seen = lambda p: (p[1].get("versus") or [None, 0, 0])[1:] if p[1]["kind"] != "audio" else (9, 1)
-    both.sort(key=lambda p: (odd(p[1]), seen(p)[1] < .3, -seen(p)[0]))
-    return [p for p in both if seen(p)[0] >= 4 or seen(p) == (0, 1)][:most]
+        b["versus"] = [a["id"], *(differ(a, b) or ())]
+    seen = lambda p: (p[1].get("versus") or [None, 0, 0])[1:] or (9, 1)  # only names to go by
+    alike = lambda p: seen(p)[1] >= .3
+    both.sort(key=lambda p: (odd(p[1]), not alike(p), -seen(p)[0]))
+    return [p for p in both if seen(p)[0] >= 4 and (alike(p) or p[1].get("role") == "after")][:most]
 
 
 def add(path, how="made", t=None, lane=None, caption=None, role=None, cfg=None, m=None, final=False):
-    """Back up one file. Returns its manifest item, or None when it is not media, is gone, or is over a limit."""
+    """Back up one file. Returns its manifest item, or None when it is not media, is gone, or is over a limit (then m["left"] says so)."""
     cfg = cfg or {}
     src = Path(path).expanduser()
     src = src if src.is_absolute() else WORK / src
@@ -174,14 +195,22 @@ def add(path, how="made", t=None, lane=None, caption=None, role=None, cfg=None, 
         return None
     try:
         stat = src.stat()
+        if not stat.st_size or not looks_right(src, kind):
+            return None
     except OSError:
-        return None
-    limit = (cfg.get("maxMb") or {}).get(kind, {"image": 25, "video": 500, "audio": 200}[kind])
-    if not stat.st_size or stat.st_size > limit * 1024 * 1024:
         return None
     own = m is None
     m = load() if own else m
     key = str(src.resolve())
+
+    def leave(why):
+        m.setdefault("left", {})[key] = f"{why}, {size(stat.st_size)}"
+        if own:
+            save(m)
+
+    limit = (cfg.get("maxMb") or {}).get(kind, {"image": 25, "video": 500, "audio": 200}[kind])
+    if stat.st_size > limit * 1024 * 1024:
+        return leave(f"larger than {limit} MB")
     same = [i for i in m["items"] if i["src"] == key]
     known = next((i for i in same if i["bytes"] == stat.st_size and i["mtime"] == int(stat.st_mtime)), None)
     if known is None:
@@ -190,8 +219,7 @@ def add(path, how="made", t=None, lane=None, caption=None, role=None, cfg=None, 
     if known is None:
         room = cfg.get("maxGb", 20) * 1024 ** 3 - sum(i["bytes"] for i in m["items"])
         if stat.st_size > room and HOW.get(how, 1) < 3:
-            m["skipped"] = m.get("skipped", 0) + 1
-            return None
+            return leave(f"no room under {cfg.get('maxGb', 20)} GB")
         num = 1 + max([int(i["id"][1:]) for i in m["items"]] or [0])
         made = datetime.fromtimestamp(stat.st_mtime, timezone.utc)
         name = re.sub(r"[^\w.-]+", "-", src.name)
@@ -205,6 +233,7 @@ def add(path, how="made", t=None, lane=None, caption=None, role=None, cfg=None, 
         if side:
             known["side"] = side
         m["items"].append(known)
+        m.get("left", {}).pop(key, None)
     if HOW.get(how, 1) > HOW.get(known.get("how"), 1):
         known["how"] = how
     for field, value in (("t", t), ("lane", lane), ("caption", caption), ("role", role)):
@@ -229,7 +258,7 @@ def scaled(src, dst, width):
     """A JPEG no wider than width. ffmpeg first, macOS sips second."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     if tool("ffmpeg"):
-        run = ffmpeg("-i", src, "-frames:v", 1, "-vf", f"scale='min({width},iw)':-2:flags=lanczos,format=yuvj420p", "-q:v", 3, dst)
+        run = ffmpeg("-i", src, "-map_metadata", -1, "-frames:v", 1, "-vf", f"scale='min({width},iw)':-2:flags=lanczos,format=yuvj420p", "-q:v", 3, dst)  # without place and camera
         if run.returncode == 0 and dst.is_file():
             return True
     if tool("sips"):
@@ -263,13 +292,13 @@ def still(src, out, sec, at=None):
         os.replace(best, out)
 
 
-def publish(item, clip_mb=60):
-    """Make the web copies the page uses. Returns the public record, without any path from this machine."""
+def publish(item, clip_mb=60, hide=str):
+    """Make the web copies the page uses. Returns the public record, without any path from this machine or a denied word."""
     src, base = VAULT / item["file"], f"{item['id']}-{item['sha'][:8]}"
-    out = {"id": item["id"], "kind": item["kind"], "t": item.get("t") or item["made"], "name": title_of(item["src"])}
+    out = {"id": item["id"], "kind": item["kind"], "t": item.get("t") or item["made"], "name": hide(title_of(item["src"]))}
     for k in ("lane", "caption", "role", "side", "of", "take", "w", "h", "sec", "sound", "how", "score", "final"):
         if item.get(k) is not None:
-            out[k] = item[k]
+            out[k] = hide(item[k]) if k in ("lane", "caption") else item[k]
     if item["kind"] == "image":
         full, thumb = MEDIA / f"{base}.jpg", MEDIA / f"{base}-s.jpg"
         if src.suffix.lower() == ".gif":
@@ -289,7 +318,7 @@ def publish(item, clip_mb=60):
             if plays or not tool("ffmpeg"):
                 clone(src, clip)
             else:
-                ffmpeg("-i", src, "-vf", "scale='min(1280,iw)':-2,format=yuv420p", "-c:v", "libx264", "-crf", 25, "-preset", "veryfast",
+                ffmpeg("-i", src, "-map_metadata", -1, "-vf", "scale='min(1280,iw)':-2,format=yuv420p", "-c:v", "libx264", "-crf", 25, "-preset", "veryfast",
                        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", clip)
         if item.get("poster") is not None:
             poster = MEDIA / f"{base}-p{item['poster']:g}-s.jpg"
@@ -314,9 +343,10 @@ def publish(item, clip_mb=60):
     return out
 
 
-def refresh(m, want=(), auto=24, clip_mb=60):
+def refresh(m, want=(), auto=24, clip_mb=60, hide=None):
     """Write live/media.json: every wanted id, then the best of the rest that the owner was shown or a report links."""
     MEDIA.mkdir(parents=True, exist_ok=True)
+    hide = hide or validate.hider(validate.config())
     by_id = {i["id"]: i for i in m["items"]}
     try:
         kept = [i["id"] for i in json.loads(PUBLIC.read_text(encoding="utf-8"))["items"]]
@@ -334,7 +364,7 @@ def refresh(m, want=(), auto=24, clip_mb=60):
     items = []
     for i in ids:
         try:
-            items.append({**publish(by_id[i], clip_mb), **({"mate": mate[i]} if i in mate else {}), **({"odd": True} if odd(by_id[i]) else {})})
+            items.append({**publish(by_id[i], clip_mb, hide), **({"mate": mate[i]} if i in mate else {}), **({"odd": True} if odd(by_id[i]) else {})})
         except (OSError, subprocess.SubprocessError):
             if i in old:
                 items.append(old[i])
@@ -406,8 +436,8 @@ def main():
     a = ap.parse_args()
     if a.cmd == "add":
         for path in a.paths:
-            item = add(path, how="shown", caption=a.caption, role=a.role, lane=a.lane)
-            print(line(item) if item else f"skipped {path}: not media, missing, empty or over the size limit")
+            item = add(path, how="shown", caption=a.caption, role=a.role, lane=a.lane, cfg=validate.config().get("record"))
+            print(line(item) if item else f"skipped {path}: not a picture, clip or sound, missing, empty or over the size limit")
         refresh(load())
     elif a.cmd == "poster":
         m = load()
@@ -433,7 +463,9 @@ def main():
         items = sorted(m["items"], key=lambda i: (-i.get("score", 0), i["made"]))
         for i in items if getattr(a, "all", False) else items[:40]:
             print(line(i))
-        print(f"{len(items)} files, {size(sum(i['bytes'] for i in items))} in {VAULT}" + (f"; {m['skipped']} left out over the size cap" if m.get("skipped") else ""))
+        print(f"{len(items)} files, {size(sum(i['bytes'] for i in items))} in {VAULT}")
+        for path, why in list(m.get("left", {}).items())[:20]:
+            print(f"left out ({why}): {path}")
 
 
 if __name__ == "__main__":

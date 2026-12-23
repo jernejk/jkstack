@@ -4,6 +4,10 @@
 
 The recorder reads T3's local database (`~/.t3/userdata/statev2.sqlite`, or under `$T3CODE_HOME`) read-only. It follows the thread's delegated tasks to any depth, whichever provider they run on, and knows open questions and approvals. A thread on a linked machine is not in this database: record it on that machine.
 
+**Its folders.** Media is backed up from the thread's project folder and worktrees, those of its delegates, the folders they write files in, T3's attachments, and temporary ones. Others need `--root FOLDER`.
+
+**The models.** A thread can mix providers. Telling asks the provider of the lead, and that one then reads what the helpers of the others said as well. When that is not wanted, set `"scout"` and `"teller"` in `keeper/config.json`, or record without `--tell`.
+
 **Keep it going.** `live/watch.py start` runs on its own; end your turn. It is not a background task of the thread, so it needs no `t3_background_wait`, and a delegate that babysits it only burns tokens.
 
 **No `claude` or `codex` command?** Send the output of `live/tell.py --print teller` to a cheap model with `delegate_task`, save the answer and `--apply` it.

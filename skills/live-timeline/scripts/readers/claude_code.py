@@ -9,7 +9,7 @@ import os
 import time
 from pathlib import Path
 
-from . import Batch, owner_text, shared, short, slug
+from . import Batch, clean, owner_text, shared, short, slug
 
 WANTED = (b'{"parentUuid"', b'{"type":"custom-title"', b'{"type":"summary"')
 SETTLED = 90  # seconds without a new line: a message at the end is then the end of the turn, not a remark before the next tool call
@@ -58,7 +58,7 @@ def read(ref, cursor, opts):
             meta = json.loads(child.with_name(child.stem + ".meta.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             meta = {}
-        found.append((child, meta.get("description") or child.stem, meta))
+        found.append((child, clean(opts)(meta.get("description") or child.stem), meta))
     common = shared([name for _, name, _ in found])
     for child, name, meta in found:
         me = lanes.setdefault(child.stem, {})
@@ -84,6 +84,8 @@ def _file(batch, path, me, lead, name=None, model=None, finished=None):
             continue
         me.setdefault("start", t)
         me["end"] = t
+        if cwd and cwd not in batch.folders:
+            batch.folders.append(cwd)
         if lead:
             batch.run.setdefault("start", me["start"])
         content = m.get("content")

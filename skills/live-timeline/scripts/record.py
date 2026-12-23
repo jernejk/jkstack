@@ -3,6 +3,8 @@
 
   python3 live/record.py                               # one pass over the sources in keeper/config.json
   python3 live/record.py --source t3:<thread id>       # add a source first (claude:<session>, codex:<thread>)
+  python3 live/record.py --watch out/screens           # back up everything new in this folder, named by the run or not
+  python3 live/record.py --root ~/shared/renders       # a folder outside the work whose files may be taken when the run names them
   python3 live/record.py --digest 9000                 # print what is new since the last told signal, for a model or for you
   python3 live/record.py --again                       # read the sources from the start; backed-up files keep their ids
 
@@ -14,13 +16,19 @@ Writes, all under live/:
 
 It reads messages, file paths and shell output. From shell output it keeps commit subjects, pull request links and pass/fail counts
 and drops the rest. It never opens connector results (mail, bank, calendar), and it changes nothing outside live/.
+A transcript can name any file on this machine. Only media from the run's own folders is copied: where the harness says it works, where it
+wrote files, temporary folders, and the folders you name. What is left alone is counted, and the pass says from which folder.
 """
 import argparse
 import contextlib
+import functools
+import itertools
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,6 +39,7 @@ sys.path.insert(0, str(HERE))
 import feed  # noqa: E402
 import pace  # noqa: E402
 import readers  # noqa: E402
+import validate  # noqa: E402
 import vault  # noqa: E402
 
 WORK = HERE.parent
@@ -50,6 +59,9 @@ DEPLOY = re.compile(r"(?:^|[;&|(]\s*|-l?c ['\"]|\bnpx (?:--yes |-y )?|\bbunx |\b
 REPEAT = 600  # seconds in which the same news from one lane is told once
 REPORT = re.compile(r"(report|review|result|finding|summary|handover|story|verdict|notes|changelog|readme)[^/]*\.md$", re.I)
 KEEP = {"owner": 4000, "final": 2500, "say": 700, "ask": 500, "note": 160}
+HOME = Path.home().resolve()
+WIDE = [HOME, *(HOME / x for x in ("Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Videos"))]
+TEMP = sorted({str(Path(x).resolve()) for x in (tempfile.gettempdir(), "/tmp") if Path(x).is_dir()})
 
 
 def jload(path, default):
@@ -107,24 +119,40 @@ def checks(out):
     return found if found and sum(found.values()) else None
 
 
-def quiet_commit(command, out, cwd):
-    """(subject, sha) of a commit made with -q, whose output names nothing: from -m, a heredoc, the -F file, or the log line printed after it."""
+def quiet_commit(command, out):
+    """[(subject, sha)] of a commit made with -q, whose output names nothing: from -m, a heredoc, or the log line printed after it.
+    A message in a file (-F) stays unread, because the command may name any file; such a commit counts without its words."""
     m = GIT_COMMIT.search(command)
     if not m or re.search(r"--(dry-run|help|amend|fixup|squash)\b", m["args"][:300]):
-        return None, None
+        return []
     line = re.search(r"^([0-9a-f]{7,12}) (?:\([^)]*\) )?(\S.+)$", out, re.M)
-    found = next((hit["s"] for rx in SUBJECT for hit in [rx.search(m["args"][:4000])] if hit), None)
-    file = re.search(r"-F\s*(\"[^\"]+\"|[^\s\"'<$-]\S*)", m["args"][:600])
-    if not found and file:
-        path = Path(file[1].strip('"')).expanduser()
-        path = path if path.is_absolute() else Path(cwd or ".") / path
-        try:
-            found = path.read_text(encoding="utf-8", errors="replace").splitlines()[0] if path.stat().st_size < 20000 else None
-        except (OSError, IndexError):
-            pass
+    found = next((hit["s"] for rx in SUBJECT for hit in [rx.search(m["args"][:4000])] if hit), "").replace('\\"', '"').strip()
     if line and (not found or line[2].startswith(found[:30])):
-        return line[2], line[1]
-    return (found.replace("\\\"", '"').strip() or None, None) if found else (None, None)
+        return [(line[2], line[1])]
+    return [(found, None)] if found or re.search(r"-F\s*[^\s-]", m["args"][:600]) else []
+
+
+def wide(folder):
+    """The home folder, Documents and the like, and everything above them are no work folder."""
+    return any(folder == w or folder in w.parents for w in WIDE)
+
+
+def born(folder):
+    s = folder.stat()
+    return getattr(s, "st_birthtime", s.st_ctime if os.name == "nt" else 0)
+
+
+@functools.lru_cache(maxsize=None)
+def root_of(folder, since=None):
+    """The work this folder belongs to: its git tree, or else the outermost folder around it that is younger than the run. None when that is too wide."""
+    here = Path(folder).resolve()
+    top = next((p for p in (here, *here.parents) if not wide(p) and (p / ".git").exists()), None)
+    if top is None:
+        top = here
+        with contextlib.suppress(OSError):
+            while since and not wide(top.parent) and top.parent != top and born(top.parent) >= since:
+                top = top.parent
+    return None if wide(top) else str(top)
 
 
 def locate(ref, bases):
@@ -150,21 +178,48 @@ def mentions(text):
     return list(seen.values())
 
 
+def recover():
+    """Take back what a pass wrote after its last save when it was killed, a torn line included: the next one reads those messages again."""
+    state = jload(STATE, {"size": 0})
+    with contextlib.suppress(OSError):
+        if "size" in state and SIGNALS.stat().st_size > state["size"]:
+            os.truncate(SIGNALS, state["size"])
+
+
 class Recorder:
     def __init__(self, cfg):
-        self.cfg, self.rec = cfg, cfg.get("record") or {}
+        self.cfg, self.rec, self.hide = cfg, cfg.get("record") or {}, validate.hider(cfg)
+        recover()
         self.state = jload(STATE, {"n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [], "checks": [],
-                                   "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}})
-        self.vault, self.new, self.arts = vault.load(), [], 0
+                                   "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}, "raw": {}})
+        self.state.setdefault("roots", [])
+        self.state.setdefault("outside", {})
+        self.given = [str(WORK), *TEMP, *(str(Path(x).expanduser().resolve()) for x in self.rec.get("roots") or [])]
+        self.vault, self.new, self.arts, self.waiting = vault.load(), [], 0, 0
         self.state.setdefault("told_art", [i["id"] for i in self.vault["items"]] if self.state["n"] else [])
         self.known_art = set(self.state["told_art"])
 
     def sig(self, t, kind, lane, text="", **kw):
         self.new.append({"n": 0, "t": t, "k": kind, "lane": lane, **({"x": text} if text else {}), **{k: v for k, v in kw.items() if v}})
 
-    def art(self, ref, how, t, lane, cwd=None, caption=None, final=False):
+    def works_in(self, folder, since=None):
+        root = root_of(str(folder), since)
+        if root and root not in self.state["roots"]:
+            self.state["roots"].append(root)
+
+    def ours(self, path):
+        """True for a resolved path inside one of the run's folders, and not in one called private."""
+        root = next((r for r in (*self.given, *self.state["roots"]) if Path(r) in path.parents), None)
+        return root is not None and not validate.private_path(path, root)
+
+    def art(self, ref, how, t, lane, cwd=None, caption=None, final=False, watched=False):
         path = locate(ref, [cwd, WORK, *reversed(self.state["bases"])])
         if path is None:
+            return
+        path = path.resolve()
+        if not watched and not self.ours(path):
+            if len(self.state["outside"]) < 500 and HERE not in path.parents:
+                self.state["outside"][str(path)] = [how, t, lane, caption, final]  # taken later if the run turns out to work there
             return
         before = len(self.vault["items"])
         item = vault.add(path, how=how, t=t, lane=lane, caption=squeeze(caption, 160) if caption else None, cfg=self.rec, m=self.vault, final=final)
@@ -250,10 +305,10 @@ class Recorder:
     def shell(self, command, item, t, lane, cwd, count):
         out = item.get("out") or ""
         named = [(m["subject"], m["sha"][:9]) for m in COMMIT.finditer(out)] if "commit" in command or "merge" in command or "cherry-pick" in command else []
-        quiet = [quiet_commit(command, out, cwd)] if not named and item.get("ok") else []
-        for subject, sha in named or [x for x in quiet if x[0]]:
+        quiet = quiet_commit(command, out) if not named and item.get("ok") else []
+        for subject, sha in named or quiet:
             count["commits"] += 1
-            self.ship(t, lane, "commit", squeeze(subject, 140), None, sha)
+            self.ship(t, lane, "commit", squeeze(subject, 140) or "A commit", None, sha)
         if re.search(r"\bgh pr (create|merge)\b", command) and item.get("ok"):
             url = PULL.search(out)
             self.ship(t, lane, "pr", "PR merged" if "merge" in command else "PR opened", url[0] if url else None)
@@ -296,7 +351,7 @@ class Recorder:
             p = Path(path)
             try:
                 stamp = int(p.stat().st_mtime)
-                if self.state["seen"].get(path) == stamp or p.stat().st_size > 400000:
+                if self.state["seen"].get(path) == stamp or p.stat().st_size > 400000 or not self.ours(p.resolve()):
                     continue
                 text = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -309,20 +364,29 @@ class Recorder:
                     self.art(ref, "reported", t, None, p.parent, label)
 
     def folders(self):
-        """New media in watched folders, newest first, at most maxPerPass a pass."""
-        found = []
+        """New media in watched folders, at most maxPerPass a pass. `watched` is the point up to which every file was looked at. When there are more,
+        half of the places go to the newest, so that a result is safe at once, and half move that point on, so that none is skipped."""
+        found = {}
         for pattern in self.rec.get("watch") or []:
             base = Path(pattern).expanduser()
-            files = base.rglob("*") if base.is_absolute() and base.is_dir() else (WORK / pattern).rglob("*") if (WORK / pattern).is_dir() else WORK.glob(pattern)
-            for p in files:
-                if vault.kind_of(p) and p.is_file() and HERE not in p.parents:
-                    found.append((p.stat().st_mtime, p))
-        since = self.state.get("watched", 0)
-        fresh = sorted((x for x in found if x[0] > since), reverse=True)[:self.rec.get("maxPerPass", 60)]
-        for stamp, p in reversed(fresh):
-            self.art(str(p), "made", readers.iso(stamp), None)
-        if fresh:
-            self.state["watched"] = fresh[0][0]
+            base = base if base.is_absolute() else WORK / base
+            fixed = Path(*itertools.takewhile(lambda part: not re.search(r"[*?\[]", part), base.parts))
+            root = fixed.parent if fixed.is_file() else fixed
+            for p in base.rglob("*") if base.is_dir() else [base] if base == fixed else fixed.glob(str(base.relative_to(fixed))):
+                with contextlib.suppress(OSError):
+                    real = p.resolve()
+                    s = real.stat()
+                    if vault.kind_of(p) and stat.S_ISREG(s.st_mode) and root.resolve() in real.parents and HERE not in real.parents:
+                        found[str(real)] = (max(s.st_mtime, s.st_ctime), s.st_mtime)  # a copied file keeps its old mtime
+        start, done = self.state["run"].get("start"), self.state.get("watched")
+        done = tuple(done) if isinstance(done, list) else (done, "\U0010ffff") if done else (pace.at(start) if start else 0, "")
+        fresh = sorted((stamp, path, made) for path, (stamp, made) in found.items() if (stamp, path) > done)
+        most = max(2, self.rec.get("maxPerPass", 400))
+        first = fresh if len(fresh) <= most else fresh[:most // 2]
+        for _, path, made in [*first, *fresh[len(first):][-(most - most // 2):]]:
+            self.art(path, "made", readers.iso(made), None, watched=True)
+        if first:
+            self.state["watched"], self.waiting = list(first[-1][:2]), len(fresh) - len(first)
 
     def lanes(self, batch):
         s = self.state
@@ -344,7 +408,7 @@ class Recorder:
         sources = self.rec.get("sources") or []
         for spec in sources:
             try:
-                batch = readers.read(spec, self.state["cursors"].get(spec), self.rec)
+                batch = readers.read(spec, self.state["cursors"].get(spec), {**self.rec, "hide": self.hide})
             except (OSError, ValueError, ImportError) as exc:
                 print(f"warn: {spec.split(':')[0]}: {exc}")
                 continue
@@ -352,6 +416,17 @@ class Recorder:
                 print(f"warn: {spec.split(':')[0]}: {type(exc).__name__}: {exc}")
                 continue
             self.lanes(batch)
+            for folder in batch.folders:
+                self.works_in(folder)
+            start = self.state["run"].get("start")
+            for item in batch.items:  # before the messages, which may show a file from a folder the run writes in only later
+                path = (item.get("input") or {}).get("path") or ""
+                if item.get("tool") == "edit" and item.get("ok") and os.path.isabs(path):
+                    self.works_in(os.path.dirname(path), pace.at(start) if start else None)
+            for path, (how, t, lane, caption, final) in list(self.state["outside"].items()):
+                if self.ours(Path(path)):
+                    del self.state["outside"][path]
+                    self.art(path, how, t, lane, None, caption, final)
             for item in sorted(batch.items, key=lambda i: i["t"]):
                 self.take(item)
             self.state["cursors"][spec] = batch.cursor
@@ -362,17 +437,22 @@ class Recorder:
             self.state["n"] += 1
             row["n"] = self.state["n"]
         KEEPER.mkdir(parents=True, exist_ok=True)
-        if self.new:
-            with open(SIGNALS, "a", encoding="utf-8") as f:
-                for row in self.new:
-                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
         vault.save(self.vault)
-        if self.arts or not vault.PUBLIC.exists():
-            vault.refresh(self.vault, auto=self.rec.get("show", 24), clip_mb=self.rec.get("clipMb", 60))
+        with open(SIGNALS, "a", encoding="utf-8") as f:
+            for row in self.new:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        self.state["size"] = SIGNALS.stat().st_size
+        self.state["stale"] = bool(self.arts or self.state.get("stale") or not vault.PUBLIC.exists())
+        jsave(STATE, self.state)  # the news counts as read from here on; a pass that is killed later only repeats what follows
+        if self.state["stale"]:
+            vault.refresh(self.vault, auto=self.rec.get("show", 24), clip_mb=self.rec.get("clipMb", 60), hide=self.hide)
         pulse = self.pulse()
         jsave(PULSE, pulse)
         if self.rec.get("feed"):
-            feed.update(self.state, pulse["run"]["state"])
+            feed.update(self.state, pulse["run"]["state"], self.hide)
+        self.state["stale"] = False
         jsave(STATE, self.state)
         return self.new
 
@@ -414,22 +494,24 @@ class Recorder:
         kinds = {}
         for i in self.vault["items"]:
             kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
-        return {"v": 1, "asOf": now.isoformat(timespec="seconds"),
+        left = {"outside": len(s["outside"]), "big": len(self.vault.get("left") or {})}
+        return self.hide({"v": 1, "asOf": now.isoformat(timespec="seconds"),
                 "run": {"title": s["run"].get("title"), "start": start, "end": facts["end"] if state == "done" else None, "last": last, "state": state,
                         "prs": s["run"].get("prs") or []},
                 "lanes": lanes, "beat": {"from": first * 600, "step": step * 600, "lanes": beat}, "you": self.replies(), "asks": s["asks"],
                 "plan": {k: v for k, v in s["plan"].items()}, "ships": s["ships"][-60:], "checks": s["checks"][-30:],
                 "counts": {"commits": sum(c.get("commits", 0) for c in s["counts"].values()), "edits": sum(c.get("edits", 0) for c in s["counts"].values()),
                            "tools": sum(c.get("tools", 0) for c in s["counts"].values()), **kinds},
-                "pace": pace.estimate(facts, now.timestamp())}
+                "left": {k: v for k, v in left.items() if v}, "pace": pace.estimate(facts, now.timestamp())})
 
 
 def rows(after=0):
-    try:
+    out = []
+    with contextlib.suppress(OSError, ValueError):  # a line that a killed pass left half written is the last one, and recover() removes it
         with open(SIGNALS, encoding="utf-8") as f:
-            return [r for r in map(json.loads, f) if r["n"] > after]
-    except OSError:
-        return []
+            for line in f:
+                out.append(json.loads(line))
+    return [r for r in out if r["n"] > after]
 
 
 NAMES = {"you": "OWNER", "say": "says", "end": "FINISHED TURN", "lane": "lane", "ship": "shipped", "check": "checks", "art": "made", "ask": "WAITS ON OWNER",
@@ -437,7 +519,8 @@ NAMES = {"you": "OWNER", "say": "says", "end": "FINISHED TURN", "lane": "lane", 
 
 
 def digest(signals, limit, tz=None):
-    """Signals as short lines for a model, oldest first. Keeps what matters most when there is too much, and says what it dropped."""
+    """Signals as short lines for a model, oldest first, without denied words. Keeps what matters most when there is too much, and says what it dropped."""
+    signals = validate.hider(jload(CONFIG, {}))(signals)
     weight = {"you": 9, "ask": 9, "end": 7, "lane": 6, "ship": 4, "check": 3, "plan": 3, "art": 4, "say": 2, "note": 1}
     cut = {"you": 1500, "end": 1100, "say": 320}
     lines = []
@@ -462,6 +545,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", action="append", default=[], help="t3:<thread>, claude:<session or path>, codex:<thread or path>")
     ap.add_argument("--watch", action="append", default=[], help="folder or glob whose new pictures, clips and sound are backed up")
+    ap.add_argument("--root", action="append", default=[], help="folder outside the work from which files may be taken when the run names them")
     ap.add_argument("--digest", type=int, metavar="CHARS", help="print new signals instead of recording")
     ap.add_argument("--after", type=int, default=0, help="with --digest: only signals after this number")
     ap.add_argument("--again", action="store_true", help="forget what was read and read every source from the start")
@@ -471,31 +555,43 @@ def main():
         return
     cfg = jload(CONFIG, {})
     rec = cfg.setdefault("record", {})
-    for key, given in (("sources", a.source), ("watch", a.watch)):
+    for key, given in (("sources", a.source), ("watch", a.watch), ("roots", a.root)):
         for value in given:
             if key == "sources":
                 readers.parse(value)
             if value not in rec.setdefault(key, []):
                 rec[key].append(value)
-    if a.source or a.watch:
+    if a.source or a.watch or a.root:
         jsave(CONFIG, cfg)
     with alone():
         if a.again:
             for path in (STATE, SIGNALS):
                 path.unlink(missing_ok=True)
-        print(once())
+        print(once(whole=True))
 
 
-def once():
-    """One pass. Returns what it found, in a line."""
-    r = Recorder(jload(CONFIG, {}))
-    new = r.passes()
+def once(whole=False):
+    """One pass, or with whole as many as the watched folders need. Returns what it found, in a line."""
+    new, arts, r = [], 0, None
+    while r is None or (whole and r.waiting):
+        try:
+            r = Recorder(jload(CONFIG, {}))
+        except ValueError as exc:
+            sys.exit(f"nothing recorded: {exc}")
+        new += r.passes()
+        arts += r.arts
     p = jload(PULSE, {})
     kinds = {}
     for s in new:
         kinds[s["k"]] = kinds.get(s["k"], 0) + 1
-    return (f"{len(new)} new signals {json.dumps(kinds)}; {r.arts} files backed up ({len(r.vault['items'])} in the vault); "
-            f"{sum(1 for x in p['lanes'] if x.get('state') == 'running')} of {len(p['lanes'])} lanes running; {json.dumps(p['pace'], ensure_ascii=False)}")
+    away = {}
+    for path in r.state["outside"]:
+        away[os.path.dirname(path)] = away.get(os.path.dirname(path), 0) + 1
+    where = ", ".join(sorted(away, key=away.get, reverse=True)[:2]) + (" and elsewhere" if len(away) > 2 else "")
+    return (f"{len(new)} new signals {json.dumps(kinds)}; {arts} files backed up ({len(r.vault['items'])} in the vault"
+            + (f", {r.waiting} more in watched folders wait for the next pass" if r.waiting else "") + "); "
+            f"{sum(1 for x in p['lanes'] if x.get('state') == 'running')} of {len(p['lanes'])} lanes running; {json.dumps(p['pace'], ensure_ascii=False)}"
+            + (f"; {len(r.state['outside'])} files the run named are outside its folders and were left alone, in {where} (record.py --root FOLDER takes them)" if away else ""))
 
 
 if __name__ == "__main__":

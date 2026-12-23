@@ -51,6 +51,30 @@ def deny_terms(cfg):
     return words, phrases
 
 
+def hider(cfg):
+    """A function that takes the denied terms out of text, lists and objects before they reach a file the page reads or a model:
+    ••• stands for the term, and a link that holds one is dropped. The files under keeper/ keep the words; they are never served.
+    A list that cannot be read stops everything: without it nobody knows what must stay out."""
+    deny = cfg.get("deny") or {}
+    for path in filter(None, [deny.get("wordsFile"), *deny.get("wordsFromDirs", [])]):
+        if not Path(path).expanduser().exists():
+            raise ValueError(f"the deny list in keeper/config.json names {path}, which is not there")
+    words, phrases = deny_terms(cfg)
+    longest = lambda terms: sorted((t for t in terms if t.strip()), key=len, reverse=True)
+    terms = [*(rf"\b{re.escape(w)}\b" for w in longest(words)), *(r"\s+".join(map(re.escape, p.split())) for p in longest(phrases))]
+    if not terms:
+        return lambda v: v
+    rx = re.compile("|".join(terms), re.I)
+
+    def hide(v):
+        if isinstance(v, str):
+            return "" if re.match(r"https?://\S+$", v) and rx.search(v) else rx.sub("•••", v)
+        if isinstance(v, dict):
+            return {hide(k): hide(x) for k, x in v.items()}
+        return [hide(x) for x in v] if isinstance(v, list) else v
+    return hide
+
+
 def _ok(value):
     try:
         when(value)

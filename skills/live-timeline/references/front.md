@@ -34,7 +34,7 @@ Media are ids of backed-up files (`python3 live/vault.py`, for example `a012`). 
 - `hero.headline` ≤ 110 characters, `lede` ≤ 420. While it runs: what can be used now, and what is still being made. At the end: the result.
 - `hero.facts`: 3 to 5. Use `from` whenever there is a before.
 - `outlook` only while it runs. `phase`: starting, building, steady, finishing, waiting. `low` and `high` are minutes from now. Start from the recorder's range and narrow it only with a reason
-  you can name in `why`; a wide honest range beats a precise guess. `advice`: run, box, wrap or steer. Each option says what the owner gets and what they give up. `steer.say` is a complete message.
+  you can name in `why`; a wide honest range beats a precise guess. When its last minute has passed and the run still works, the page drops it and shows the recorder's own range until the next telling. `advice`: run, box, wrap or steer. Each option says what the owner gets and what they give up. `steer.say` is a complete message.
 - `left`: what remains, 3 to 12 items: done, doing, next, maybe.
 - `calls`: one for each message of the owner (`y1`, `y2` in the signals). A message with several asks gets `y1.1`, `y1.2`, one per ask. `pushed`: further (better because of it), fixed, new, kept (stopped a wrong turn or set a rule),
   waiting (done, needs the owner), pending (being built), not (say why), skip (nothing to follow, such as "thanks"). `did` names the effect, not the activity, and adds a picture or a `fact` when there is one: `{"from": 3, "to": 7, "label": "languages"}`.

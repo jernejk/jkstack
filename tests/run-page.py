@@ -151,6 +151,16 @@ class RunPage(unittest.TestCase):
         path = work / "live/keeper/config.json"
         path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
 
+    def inside(self, work, code, ok=True):
+        """Lines that run among the run folder's own scripts, for what cannot be reached from outside."""
+        return run(sys.executable, "-c", f"import os, sys\nsys.path.insert(0, {str(work / 'live')!r})\nimport record, tell\n{code}", env=self.env, ok=ok)
+
+    def goes_on(self, path, *rows):
+        """More of a Claude Code session: (minute, who, text or blocks)."""
+        with path.open("a", encoding="utf-8") as f:
+            for minute, who, content in rows:
+                f.write(json.dumps({"parentUuid": None, "type": who, "timestamp": at(minute), "message": {"role": who, "content": content}}) + "\n")
+
     def signals(self, work):
         return [json.loads(x) for x in (work / "live/keeper/signals.jsonl").read_text(encoding="utf-8").splitlines()]
 
@@ -234,6 +244,68 @@ class RunPage(unittest.TestCase):
             self.assertNotIn(SECRET + "-MAIL", text, file)
             self.assertNotIn(SECRET + "-QUERY", text, file)
 
+    def test_only_the_runs_own_folders_are_opened(self):
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        away = png(self.base / "elsewhere/statement.png", 60)
+        (self.base / "elsewhere/message.txt").write_text(SECRET + "-FILE")
+        (self.repo / "linked.png").symlink_to(away)
+        png(self.repo / "private/key.png", 80)
+        (self.repo / "fake.png").write_text(SECRET + "-FAKE")
+        png(self.base / "made/chart.png", 70)
+        (self.base / "made/.git").mkdir()
+        self.goes_on(path,
+                     (50, "assistant", [{"type": "text", "text": f"![Statement]({away}) ![Again](linked.png) ![Key](private/key.png) ![Fake](fake.png) ![Chart]({self.base}/made/chart.png)"}]),
+                     (51, "assistant", [{"type": "tool_use", "id": "c1", "name": "Bash", "input": {"command": f"git commit -q -F {self.base}/elsewhere/message.txt"}}]),
+                     (52, "user", [{"type": "tool_result", "tool_use_id": "c1", "content": ""}]),
+                     (53, "assistant", [{"type": "tool_use", "id": "w1", "name": "Write", "input": {"file_path": f"{self.base}/made/notes.md", "content": "x"}}]),
+                     (54, "user", [{"type": "tool_result", "tool_use_id": "w1", "content": "ok"}]))
+        said = self.inside(work, "record.TEMP = []\nwith record.alone(): print(record.once(whole=True))").stdout  # these tests live in a temporary folder, where a run may take files
+        names = lambda: sorted(Path(i["src"]).name for i in self.load(work, "vault/manifest.json")["items"])
+        self.assertEqual(names(), ["chart.png", "home-after.png", "home-before.png"], "the chart: the run wrote a file next to it later")
+        self.assertIn("2 files the run named are outside its folders and were left alone", said)
+        self.assertEqual(self.load(work, "pulse.json")["left"], {"outside": 2})
+        self.assertIn("A commit", [x["text"] for x in self.load(work, "pulse.json")["ships"]])
+        for file in (work / "live").rglob("*.json*"):
+            self.assertNotIn(SECRET + "-FILE", file.read_text(encoding="utf-8", errors="ignore"), file)
+        self.live(work, "record.py", "--root", self.base / "elsewhere")
+        self.assertIn("statement.png", names(), "the owner named the folder")
+        self.assertNotIn("key.png", names(), "a folder called private stays private")
+
+    def test_a_denied_word_stays_on_this_machine(self):
+        deny = self.base / "deny.txt"
+        deny.write_text("# one per line\nfaster\nhome page\n")
+        work, _ = self.init("claude:" + str(self.claude()), "--deny", deny)
+        prompt = self.live(work, "tell.py", "--print", "scout").stdout
+        for name, text in (("the prompt", prompt), *((x, (work / "live" / x).read_text(encoding="utf-8")) for x in ("pulse.json", "events.json", "media.json"))):
+            self.assertNotRegex(text.lower(), r"faster|home\s+page", name)
+        self.assertIn("•••", prompt)
+        self.assertEqual(self.live(work, "validate.py").returncode, 0)
+        self.live(work, "tell.py", "--print", "teller")
+        deny.unlink()
+        done = self.live(work, "record.py", ok=False)
+        self.assertNotEqual(done.returncode, 0, "without its list nobody knows what has to stay out")
+        self.assertIn("nothing recorded: the deny list", done.stderr)
+
+    def test_a_pass_that_is_killed_repeats_nothing_and_loses_nothing(self):
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        for n, kill in enumerate(("record.vault.save = lambda m: os._exit(9)",
+                                  "save = record.jsave\nrecord.jsave = lambda p, d: os._exit(9) if p == record.STATE else save(p, d)",
+                                  "record.feed.update = lambda *a: os._exit(9)",
+                                  "update = record.feed.update\nrecord.feed.update = lambda *a: (update(*a), os._exit(9))")):
+            self.goes_on(path, (40 + n, "user", f"Message number {n}"))
+            self.assertEqual(self.inside(work, kill + "\nwith record.alone(): record.once()", ok=False).returncode, 9, kill)
+            (work / "live/keeper/lock").unlink()
+            with (work / "live/keeper/signals.jsonl").open("a") as f:
+                f.write('{"n": 999, "t": "2026-11-20T10:')
+            self.live(work, "record.py")
+            rows, story = self.signals(work), self.load(work, "events.json")["events"]
+            self.assertEqual([r["n"] for r in rows], list(range(1, len(rows) + 1)), kill)
+            want = ["Make the home", "Warm", *(f"Message number {i}" for i in range(n + 1))]
+            self.assertEqual([r["x"][:16] if r["x"][0] != "Make" else r["x"][:13] for r in rows if r["k"] == "you"], [w if w != "Make the home" else rows[0]["x"][:16] for w in want], kill)
+            self.assertEqual(sum(e["kind"] == "nudge" for e in story), len(want), kill)
+
     # --- the vault
 
     def test_backups_survive_what_the_run_deletes(self):
@@ -254,6 +326,28 @@ class RunPage(unittest.TestCase):
         self.live(work, "record.py", "--watch", str(self.repo / "out"))
         self.live(work, "record.py")
         self.assertEqual(sum(i["src"].endswith("one.png") for i in self.load(work, "vault/manifest.json")["items"]), 1)
+
+    def test_a_full_folder_takes_a_few_passes_and_skips_nothing(self):
+        work, _ = self.init("claude:" + str(self.claude()))
+        for i in range(30):
+            png(self.repo / f"frames/{i:02d}.png", 20 + i * 5, (32, 18))
+            os.utime(self.repo / f"frames/{i:02d}.png", (time.time() + i, time.time() + i))
+        record = self.load(work, "keeper/config.json")["record"]
+        self.config(work, record={**record, "watch": [str(self.repo / "frames")], "maxPerPass": 8})
+        frames = lambda: [Path(i["src"]).stem for i in self.load(work, "vault/manifest.json")["items"] if "/frames/" in i["src"]]
+        said = self.inside(work, "with record.alone(): print(record.once())").stdout
+        self.assertEqual(sorted(frames()), ["00", "01", "02", "03", "26", "27", "28", "29"], "the oldest four and the newest four")
+        self.assertIn("more in watched folders wait for the next pass", said)
+        self.live(work, "record.py")
+        self.assertEqual(sorted(frames()), [f"{i:02d}" for i in range(30)])
+        self.live(work, "record.py")
+        self.assertEqual(len(frames()), 30, "each once")
+
+    @unittest.skipIf(os.name == "nt", "a PATH for macOS and Linux")
+    def test_names_alone_pair_two_pictures_when_nothing_can_look_at_them(self):
+        self.env["PATH"] = "/usr/bin:/bin"
+        work, _ = self.init("claude:" + str(self.claude()))
+        self.assertRegex(self.live(work, "vault.py", "pairs").stdout, r"(?s)a001 .*Home page before.*a002 .*Home page after")
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_the_same_view_before_and_after_is_found_by_name(self):
@@ -365,16 +459,57 @@ class RunPage(unittest.TestCase):
         self.assertIn("You just answered that nothing here matters", (self.base / "asked.txt").read_text(encoding="utf-8"))
 
     def test_the_daily_limit_stops_the_models_not_the_recording(self):
-        work, _ = self.init("claude:" + str(self.claude()))
-        self.model(work, {"beats": [], "show": {"yes": False}}, {}, maxTokensPerDay=1)
-        self.live(work, "tell.py")
-        path = self.home / ".claude/projects/-repo/11111111-2222-4333-8444-555555555555.jsonl"
-        with path.open("a") as f:
-            f.write(json.dumps({"parentUuid": None, "type": "user", "timestamp": at(60), "message": {"content": "One more thing"}}) + "\n")
-        out = self.live(work, "tell.py").stdout
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        quiet, spent = {"beats": [], "show": {"yes": False}}, lambda: sum(c["in"] + c["out"] for c in self.load(work, "keeper/tell.json")["calls"])
+        self.model(work, quiet, {}, maxTokensPerDay=1)
+        self.assertIn("could pass the day's 1 tokens", self.live(work, "tell.py").stdout)
+        self.assertEqual(self.asked(), [], "not even one call that may pass the limit")
+        self.model(work, quiet, {"nothing": "all said"}, maxTokensPerDay=100000, redrawsPerDay=1)
+        self.live(work, "tell.py", "--deep")
+        self.assertEqual(self.asked(), ["scout", "teller"])
+        self.assertIn("the day's 1 redraws are used", self.live(work, "tell.py", "--deep").stdout)
+        self.model(work, quiet, {}, maxTokensPerDay=spent() + 2000)
+        self.goes_on(path, (60, "user", "One more thing"))
+        out = self.live(work, "tell.py", "--deep").stdout
         self.assertIn("1 new signals", out)
         self.assertIn("the page keeps recording without a model", out)
-        self.assertEqual(self.asked(), ["scout"])
+        self.assertEqual(self.asked(), ["scout", "teller"])
+        before = spent()
+        self.config(work, tell={"scout": {"cmd": [sys.executable, "-c", "raise SystemExit(3)"]}, "teller": {"cmd": ["none"]}})
+        self.assertIn("warn: RuntimeError", self.live(work, "tell.py", "--deep").stdout)
+        self.assertGreater(spent(), before + 2000, "a call that failed may have cost as much as one that did not")
+
+    def test_the_last_telling_is_tried_again_but_not_for_ever(self):
+        path = self.claude()
+        work, _ = self.init("claude:" + str(path))
+        owed = lambda: self.inside(work, "print(tell.Pass().owed())").stdout.strip()
+        self.model(work, "I could not do that.", {"hero": {"headline": "The home page is warm"}})
+        for left in ("True", "True", "False"):
+            self.assertEqual(owed(), "True")
+            out = self.live(work, "tell.py", "--deep").stdout
+            self.assertEqual(owed(), left)
+        self.assertIn("the last telling failed 3 times", out)
+        self.model(work, {"beats": [], "show": {"yes": False}}, {"hero": {"headline": "The home page is warm"}})
+        self.live(work, "tell.py", "--deep")
+        self.assertEqual(owed(), "False", "told to the end")
+        self.goes_on(path, (60, "user", "And the footer?"), (61, "assistant", [{"type": "text", "text": "The footer is warm, too."}]))
+        os.utime(path, (START.timestamp(), START.timestamp()))
+        self.live(work, "record.py")
+        self.assertEqual(owed(), "True", "a turn that came and went between two passes")
+
+    @unittest.skipIf(os.name == "nt", "a shell script stands for the command")
+    def test_only_the_leads_own_provider_is_asked(self):
+        fake = self.base / "bin/claude"
+        fake.parent.mkdir()
+        fake.write_text(f"#!/bin/sh\ntouch '{self.base}/called'\n")
+        fake.chmod(0o755)
+        self.env["PATH"] = f"{fake.parent}:/usr/bin:/bin"
+        work, _ = self.init(f"codex:{self.codex()}")
+        self.assertIn("no model asked: the work ran on Codex, and there is no codex command here", self.live(work, "tell.py").stdout)
+        self.assertIn("Another provider would see the transcript", self.live(work, "watch.py", "start", "--tell", ok=False).stderr)
+        self.assertIn("no watcher is running", self.live(work, "watch.py", "status").stdout)
+        self.assertFalse((self.base / "called").exists())
 
     def test_any_agent_can_answer_by_hand(self):
         work, _ = self.init("claude:" + str(self.claude()))
@@ -465,6 +600,8 @@ class RunPage(unittest.TestCase):
         for name, html in (("one", one), ("words", words), ("folder", folder)):
             self.assertNotIn(SECRET, html, f"{name}: a message or a report as it was written")
             self.assertNotIn(str(self.base), html, f"{name}: a path of this machine")
+            for words in ("Make the home page faster", "Which look?", "Two findings", "Here it is"):
+                self.assertNotIn(words, html, f"{name}: the start of a message, a question or a report")
             self.assertNotIn("<script>window.attack", html, name)
             self.assertIn("faster and nicer", html, name)
         self.assertIn("data:image/jpeg;base64," if FFMPEG else "data:image/", one)
@@ -474,7 +611,39 @@ class RunPage(unittest.TestCase):
         self.assertNotEqual(self.live(work, "export.py", work / "one.html", ok=False).returncode, 0, "nothing is overwritten")
         self.config(work, deny={"wordsFromDirs": [], "wordsFile": "", "phrases": ["faster and nicer"]})
         self.assertNotEqual(self.live(work, "export.py", work / "no.html", ok=False).returncode, 0)
+        self.config(work, deny={})
+        (work / "live/keeper/record.json").rename(work / "live/keeper/away.json")
+        self.assertIn("which words of the feed were copied from messages", self.live(work, "export.py", work / "no.html", ok=False).stderr)
         self.assertFalse((work / "no.html").exists())
+
+    def test_a_copy_follows_no_link_out_of_the_run(self):
+        work, _ = self.init("claude:" + str(self.claude()))
+        away, own = self.base / "away", work / "live/front/own.html"
+        away.mkdir()
+        (away / "note.html").write_text(SECRET + " in a block")
+        (away / "picture.jpg").write_text(SECRET + " in a picture")
+        own.parent.mkdir()
+        own.write_text("<p>own</p>")
+        self.live(work, "front.py", input=json.dumps({"hero": {"headline": "Warm", "media": ["a002"]}, "blocks": [{"id": "own", "type": "html", "title": "Mine", "src": "live/front/own.html"}]}))
+        own.unlink()
+        own.symlink_to(away / "note.html")
+        shown = {i["id"]: i for i in self.load(work, "media.json")["items"]}
+        (work / shown["a002"]["src"]).unlink()
+        (work / shown["a002"]["src"]).symlink_to(away / "picture.jpg")
+        self.live(work, "export.py", work / "folder")
+        for file in (work / "folder").rglob("*"):
+            if file.is_file():
+                self.assertNotIn(SECRET.encode(), file.read_bytes(), file)
+        self.assertFalse((work / "folder" / shown["a002"]["src"].replace("live/", "", 1)).exists())
+        self.live(work, "export.py", work / "one.html")
+        self.assertNotIn(SECRET, (work / "one.html").read_text(encoding="utf-8"))
+        for part in ("live-timeline.html", "live/events.json"):
+            file = work / part
+            file.rename(away / "real")
+            file.symlink_to(away / "real")
+            self.assertNotEqual(self.live(work, "export.py", work / "two.html", ok=False).returncode, 0, part)
+            file.unlink()
+            (away / "real").rename(file)
 
     # --- the finish estimate, and the pieces a run folder needs
 
@@ -489,6 +658,25 @@ class RunPage(unittest.TestCase):
             self.assertLess(got["low"], got["high"])
             self.assertTrue(got["basis"])
         self.assertEqual(pace.estimate({"start": at(0), "end": at(90), "last": at(90), "state": "done", "lanes": []})["phase"], "done")
+
+    def test_starting_over_keeps_the_earlier_record(self):
+        deny = self.base / "deny.txt"
+        deny.write_text("falcon\n")
+        source = "claude:" + str(self.claude())
+        work, _ = self.init(source, "--deny", deny)
+        shutil.rmtree(self.repo / "shots")
+        again = lambda ok=True: run(sys.executable, SKILL / "scripts/init.py", work, "--source", source, "--force", env=self.env, ok=ok)
+        (work / "live/keeper/watch.json").write_text(json.dumps({"beat": time.time()}))
+        self.assertIn("a watcher still records into this folder", again(ok=False).stderr)
+        self.assertEqual(len(self.load(work, "vault/manifest.json")["items"]), 2)
+        (work / "live/keeper/watch.json").unlink()
+        self.assertIn("the earlier timeline is in", again().stdout)
+        kept = next(work.glob("timeline-before-*"))
+        for item in json.loads((kept / "live/vault/manifest.json").read_text(encoding="utf-8"))["items"]:
+            self.assertTrue((kept / "live/vault" / item["file"]).is_file(), "the only copy there is")
+        self.assertTrue((kept / "live-timeline.html").is_file())
+        self.assertEqual(self.load(work, "keeper/config.json")["deny"]["wordsFile"], str(deny), "what had to stay out still has to")
+        self.assertEqual(self.live(work, "validate.py").returncode, 0)
 
     def test_a_run_folder_carries_all_it_needs(self):
         work, _ = self.init("claude:" + str(self.claude()))

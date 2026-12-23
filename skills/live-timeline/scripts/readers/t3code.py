@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import Batch, iso, owner_text, shared, short, slug
+from . import Batch, clean, iso, owner_text, shared, short, slug
 
 T = "orchestration_v2_projection_"
 BUSY = ("running", "starting", "queued", "preparing", "waiting", "pending")
@@ -36,6 +36,16 @@ def family(con, root):
     return out
 
 
+def folders(con, ids, path):
+    """Where the threads work, and where T3 and Codex keep pictures that belong to a thread."""
+    try:
+        rows = con.execute(f"select distinct json_extract(payload_json,'$.cwd') from {T}provider_sessions where thread_id in ({','.join('?' * len(ids))})", ids)
+        own = [r[0] for r in rows if r[0]]
+    except sqlite3.Error:  # another version of T3 may keep it elsewhere
+        own = []
+    return [*own, str(path.parent / "attachments"), os.path.expanduser("~/.codex/generated_images")]
+
+
 def back(stamp, seconds=5):
     return (datetime.fromisoformat(stamp) - timedelta(seconds=seconds)).isoformat() if stamp else ""
 
@@ -45,12 +55,12 @@ def read(ref, cursor, opts):
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=20)
     con.row_factory = sqlite3.Row
     try:
-        return _read(con, ref, cursor, opts)
+        return _read(con, ref, cursor, opts, path)
     finally:
         con.close()
 
 
-def _read(con, ref, cursor, opts):
+def _read(con, ref, cursor, opts, path):
     batch = Batch(cursor)
     known = cursor.setdefault("threads", {})
     ids = family(con, ref)
@@ -58,11 +68,13 @@ def _read(con, ref, cursor, opts):
     rows = {r["thread_id"]: r for r in con.execute(f"select * from {T}threads where thread_id in ({marks})", ids)}
     if ref not in rows:
         raise ValueError(f"no T3 thread {ref} on this machine")
+    title = {t: clean(opts)(r["title"]) for t, r in rows.items()}
+    batch.folders = [*folders(con, ids, path), *filter(None, (json.loads(r["payload_json"]).get("worktreePath") for r in rows.values()))]
     head = json.loads(rows[ref]["payload_json"])
-    batch.run = {"title": rows[ref]["title"], "start": iso(rows[ref]["created_at"]),
+    batch.run = {"title": title[ref], "start": iso(rows[ref]["created_at"]),
                  "prs": [{"number": p.get("number"), "url": p.get("url"), "title": (p.get("snapshot") or {}).get("title"),
                           "state": (p.get("snapshot") or {}).get("state")} for p in head.get("pullRequests") or []]}
-    common = shared([rows[t]["title"] for t in ids if t in rows and t != ref])
+    common = shared([title[t] for t in ids if t in rows and t != ref])
     for tid in ids:
         row = rows.get(tid)
         if row is None:
@@ -71,13 +83,13 @@ def _read(con, ref, cursor, opts):
         me = known.setdefault(tid, {})
         if "lane" not in me:
             taken = {k["lane"] for k in known.values() if "lane" in k}
-            me["lane"] = "lead" if tid == ref else slug(row["title"], taken, common)
+            me["lane"] = "lead" if tid == ref else slug(title[tid], taken, common)
         lane, lead = me["lane"], tid == ref
         runs = list(con.execute(f"select run_id, status, requested_at, completed_at from {T}runs where thread_id=? order by ordinal", (tid,)))
         busy = bool(runs) and runs[-1]["status"] in BUSY
         last = runs[-1]["status"] if runs else "completed"
         ended = None if busy else runs[-1]["completed_at"] if runs and runs[-1]["completed_at"] else row["updated_at"]
-        batch.lane(lane, name=row["title"], short="Lead" if lead else short(row["title"], common), model=(info.get("modelSelection") or {}).get("model"), thread=tid, lead=lead or None,
+        batch.lane(lane, name=title[tid], short="Lead" if lead else short(title[tid], common), model=(info.get("modelSelection") or {}).get("model"), thread=tid, lead=lead or None,
                    parent=None if lead else known.get((info.get("lineage") or {}).get("parentThreadId"), {}).get("lane", "lead"),
                    start=iso(row["created_at"]), state="running" if busy else "failed" if last in ("failed", "error") else "done",
                    end=iso(ended) if ended else None)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Synthetic browser checks, no server. Default: Python Playwright Chromium.
 
-Use --stage for just the Stage checks or --webkit for fold/rotate checks with Node Playwright on the module path.
+Use --stage for just the Stage checks, --overview for just the composed Overview, or --webkit for fold/rotate checks with Node Playwright
+on the module path.
 Set TIMELINE_EVIDENCE to a directory to save screenshots.
 """
 import json
@@ -544,6 +545,131 @@ def composed_page(browser, work):
     print("PASS composed Overview: slider, versions, time limit and a sandboxed page, live and exported, at 1280 and 390")
 
 
+def recorded(now):
+    """A pulse as the recorder writes it, with every field that the page reads."""
+    t = lambda m: stamp(now - timedelta(minutes=m))
+    return {"v": 1, "asOf": t(0), "run": {"title": "Warmer", "start": t(300), "last": t(1), "state": "running", "prs": [{"number": 7, "url": "https://example.com/7", "title": "Warm", "state": "open"}]},
+            "lanes": [{"id": "lead", "name": "Lead", "short": "Lead", "model": "opus", "lead": True, "state": "running", "start": t(300), "now": {"t": t(1), "text": "Reads"}, "tools": 90, "commits": 3, "edits": 20},
+                      {"id": "light", "name": "Light", "short": "Light", "model": "sol", "state": "done", "start": t(200), "end": t(20), "now": {"t": t(20), "text": "Done"}, "tools": 40, "commits": 2, "edits": 9}],
+            "beat": {"from": int((now - timedelta(minutes=300)).timestamp()), "step": 600, "lanes": {"lead": [1, 4, 2], "light": [0, 3, 1]}},
+            "you": [{"id": "y1", "t": t(120), "text": "Make it warmer", "after": {"lanes": 1, "commits": 2, "files": 3}}, {"id": "y2", "t": t(40), "text": "And quieter", "after": {"lanes": 1, "commits": 1, "files": 2}}], "asks": [], "plan": {"done": 2, "of": 5}, "ships": [{"t": t(30), "lane": "light", "kind": "commit", "text": "Warm light", "sha": "abc1234"}],
+            "checks": [{"t": t(25), "lane": "light", "pass": 9, "fail": 1}], "counts": {"commits": 5, "edits": 29, "tools": 130, "image": 3, "video": 1, "audio": 1}, "pace": {"phase": "building", "low": 90, "high": 180, "basis": ["one lane working"]}, "left": {"outside": 4, "big": 2}}
+
+
+ATTACK = '"><img src=x onerror="window.attack=1">\'><svg onload="window.attack=1">'
+
+
+# Which fields of front.py's own rules an example does not use, and what the rules say against it.
+UNUSED = """import json, front
+f = front.load()
+def miss(fields, values, path):
+    out = []
+    for k, rule in fields.items():
+        have = [v[k] for v in values if v.get(k) not in (None, "")]
+        out += [f"{path}.{k}: not in the example"] if not have else miss(rule.fields, [x for v in have for x in (v if isinstance(v, list) else [v])], f"{path}.{k}") if hasattr(rule, "fields") else []
+    return out
+out = front.check(f) + miss(front.HERO, [f["hero"]], "hero") + miss(front.OUTLOOK, [f["outlook"]], "outlook") + miss(front.CALL, f["calls"], "call") + miss(front.COMMON, f["blocks"], "block")
+for kind, fields in front.TYPES.items():
+    out += miss(fields, [b for b in f["blocks"] if b["type"] == kind], kind)
+print(json.dumps(out))"""
+
+
+def everything(work, now):
+    """An Overview that uses every field there is: each kind of block, and every field of each."""
+    front, t = composed(work, now), stamp(now)
+    front["told"] = {"passes": 3, "by": "sonnet", "tokens": 41000}
+    front["hero"].update(lede="Three tries, one kept.", facts=[{"value": 3, "from": 1, "label": "lamps"}], links=[{"label": "Open", "url": "https://example.com/"}])
+    way = {"get": "What works.", "skip": "The last shelf.", "cost": "Nothing", "say": "Go on", "minutes": 60}
+    front["outlook"].update(heading="Every shelf", left=[{"text": "Merge", "state": "next"}], options={"run": way, "box": way, "wrap": way, "steer": [{"why": "Too dark", "say": "Make it lighter"}]})
+    front["calls"] = [{"id": "y1", "at": t, "said": "Make it warmer", "did": "It glows now", "pushed": "further", "proof": "a002", "before": "a001", "after": "a003", "fact": {"from": 1, "to": 3, "label": "lamps"}, "updated": t}]
+    look, own = front["blocks"][0], front["blocks"][2]
+    look.update(view="slide", note="Same lamp", at=t, updated=t, nav="Shelf", wide=True, lens="interface")
+    front["blocks"][1]["frames"][0].update(note="Too cold", at=t)
+    front["blocks"] = [look, front["blocks"][1], own] + [{"id": "b-" + b["type"], "title": "One finding", **b} for b in (
+        {"type": "moment", "media": ["a002"]}, {"type": "watch", "media": ["a001"]}, {"type": "gallery", "media": ["a001", "a002"]},
+        {"type": "numbers", "items": [{"label": "Load", "from": 9, "to": 3, "unit": "s", "better": "down", "note": "On one machine"}]},
+        {"type": "trend", "metric": "", "points": [{"x": "Mon", "y": 9, "at": t}, {"x": "Tue", "y": 3, "at": t, "label": "Cache"}], "unit": "s", "better": "down", "target": {"y": 4, "label": "goal"}},
+        {"type": "decision", "options": [{"label": "One", "note": "Slow", "media": "a001"}, {"label": "Two", "chosen": True}], "why": "Cheaper", "effect": "Shipped", "by": "Owner"},
+        {"type": "hunt", "symptom": "It was dark", "suspects": [{"text": "Lamp", "verdict": "cleared", "how": "Swapped"}, {"text": "Cache", "verdict": "cause"}], "cause": "The cache", "fix": "Cleared", "proof": "It glows", "media": "a003"},
+        {"type": "diagram", "nodes": [{"id": "a", "label": "Shelf", "group": "Shop", "note": "Wood"}, {"id": "b", "label": "Lamp", "state": "new"}], "edges": [{"from": "a", "to": "b", "label": "light", "state": "new"}], "beforeLabel": "Then", "afterLabel": "Now"},
+        {"type": "steps", "steps": [{"title": "Look", "state": "done", "note": "ok", "media": "a001"}, {"title": "Merge", "state": "next"}]},
+        {"type": "table", "cols": ["A", "B"], "rows": [["x", "1"]], "best": [0]}, {"type": "code", "file": "a.ts", "before": "a()", "after": "b()", "lang": "ts"},
+        {"type": "open", "items": [{"text": "A real shop", "kind": "unknown"}]})]
+    (work / "live/front.json").write_text(json.dumps(front))
+    out = json.loads(subprocess.run([sys.executable, "-B", "-c", UNUSED], cwd=work / "live", check=True, capture_output=True, text=True).stdout)
+    assert out == ["trend.metric: not in the example"], out  # a metric or points: this one has points
+    return front
+
+
+def hostile_page(browser, work):
+    """The page shows three files that other programs write. Whatever stands in one of their fields, it is shown as text or not at all. And an outlook that has run out gives way."""
+    now = datetime.now(timezone.utc)
+    front = everything(work, now)
+    front["hero"]["facts"][0].update(since=5, html="x")  # fields that the rules do not know
+    whole = {"front": front, "pulse": recorded(now), "media": {**json.loads((work / "live/media.json").read_text()), "bytes": 9000}}
+    context = browser.new_context(viewport={"width": 1280, "height": 844}, reduced_motion="reduce")
+    page, served, turn, errors = context.new_page(), dict(whole), 0, []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.clock.install()
+
+    def files(route):
+        name = urlsplit(route.request.url).path.lstrip("/") or "live-timeline.html"
+        stem = Path(name).stem
+        if name in ("live/front.json", "live/pulse.json", "live/media.json"):
+            route.fulfill(content_type="application/json", body=json.dumps({**served[stem], "turn": turn}))
+        elif (work / name).is_file():
+            route.fulfill(path=work / name)
+        else:
+            route.fulfill(status=404, body="")
+
+    def look():
+        """Reads at once, as after a lost network, and waits until the page holds all three files of this turn: a field that comes too late would pass unseen."""
+        nonlocal turn
+        turn += 1
+        page.evaluate("dispatchEvent(new Event('online'))")
+        for _ in range(150):
+            if page.evaluate("n => ['front', 'pulse', 'media'].every(k => LT.extra[k].turn === n)", turn):
+                return
+            page.wait_for_timeout(20)
+        raise AssertionError(f"the page never read turn {turn}")
+
+    def ways(value, way=()):
+        """Every kind of field once: the same key in all items of a list counts as one."""
+        if isinstance(value, dict):
+            return {w for k, v in value.items() for w in ways(v, (*way, k))}
+        return {w for v in value for w in ways(v, (*way, "*"))} if isinstance(value, list) else {way}
+
+    def put(value, way):
+        if not way:
+            return ATTACK
+        if way[0] == "*":
+            return [put(v, way[1:]) for v in value] if isinstance(value, list) else value
+        return {**value, way[0]: put(value[way[0]], way[1:])} if isinstance(value, dict) and way[0] in value else value
+
+    page.route("**/*", files)
+    page.goto("https://timeline.test/")
+    page.locator(".m-overview h1", has_text=front["hero"]["headline"]).wait_for()
+    text = page.locator(".m-overview").inner_text()
+    assert "4 outside its folders" in text and "2 over the size limits" in text, text
+    fields = [(name, way) for name, value in whole.items() for way in sorted(ways(value))]
+    for name, way in fields:
+        served[name] = put(whole[name], way)
+        look()
+        served[name] = whole[name]
+        found = page.evaluate("[window.attack, document.querySelectorAll('img[src=\"x\"], svg[onload]').length]")
+        assert found == [None, 0] and not errors, (name, way, found, errors)
+    look()
+    assert page.locator(".m-overview h1", has_text=front["hero"]["headline"]).count(), "the page shows the good files again"
+    # Three hours later the outlook of 30 to 90 minutes is over: the recorder's own range counts and nothing is suggested any more.
+    late = now - timedelta(hours=3)
+    served["front"] = {**front, "outlook": {**front["outlook"], "at": stamp(late)}}
+    look()
+    says = page.locator("#ov-outlook").inner_text()
+    assert "One helper is left" not in says and "Suggested" not in says and "one lane working" in says and "What works." in says, says
+    context.close()
+    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), and an outlook that has run out gives way")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="timeline-browser-") as tmp:
         work = Path(tmp) / "work"
@@ -554,15 +680,23 @@ def main():
         if sys.argv[1:] == ["--webkit"]:
             (work / "live/events.json").write_text(json.dumps(demo_feed(base())), encoding="utf-8")
             subprocess.run([sys.executable, str(work / "live/export.py"), str(work / "offline.html")], check=True)
-            subprocess.run(["node", str(ROOT / "tests/timeline-webkit.cjs"), str(work)], check=True)
+            composed(work.parent / "composed", datetime.now(timezone.utc))
+            subprocess.run([sys.executable, str(work.parent / "composed/live/export.py"), str(work.parent / "composed.html")], check=True, capture_output=True)
+            subprocess.run(["node", str(ROOT / "tests/timeline-webkit.cjs"), str(work), str(work.parent / "composed")], check=True)
             return
         from playwright.sync_api import sync_playwright
         html = (work / "live-timeline.html").read_text(encoding="utf-8")
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.environ.get("TIMELINE_CHROMIUM"))
-            stage_example(browser, work.parent / "stage")
-            stage_edge_cases(browser, html, base)
+            if sys.argv[1:] != ["--overview"]:
+                stage_example(browser, work.parent / "stage")
+                stage_edge_cases(browser, html, base)
             if sys.argv[1:] == ["--stage"]:
+                browser.close()
+                return
+            composed_page(browser, work.parent / "composed")
+            hostile_page(browser, work.parent / "hostile")
+            if sys.argv[1:] == ["--overview"]:
                 browser.close()
                 return
             finished_import(browser, html, base())
@@ -574,7 +708,6 @@ def main():
             refresh_cases(browser, html, base)
             layout_cases(browser, html, base)
             insights(browser, html, demo_feed(base()))
-            composed_page(browser, work.parent / "composed")
             if os.environ.get("TIMELINE_EVIDENCE"):
                 capture(browser, html, demo_feed(base()), Path(os.environ["TIMELINE_EVIDENCE"]))
             standalone(browser, work, demo_feed(base()))

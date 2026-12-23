@@ -8,8 +8,9 @@
   python3 live/watch.py stop
 
 One detached process per run folder: it survives the agent's turn and its terminal, and it only reads the run. It ends at its deadline.
-When the run finishes it tells the story one last time, watches another half hour in case the run is picked up again, then stops recording;
-the page stays served until the deadline. Everything it did is in live/keeper/watch.log.
+When the run finishes it tells the story one last time (a telling that fails is tried again, a few times), watches until half an hour has
+passed without news in case the run is picked up again, then stops recording; the page stays served until the deadline. Everything it did is
+in live/keeper/watch.log.
 """
 import argparse
 import contextlib
@@ -30,7 +31,7 @@ import tell  # noqa: E402
 
 KEEPER = HERE / "keeper"
 NOTE, STOP, LOG = KEEPER / "watch.json", KEEPER / "watch.stop", KEEPER / "watch.log"
-AFTER = 30  # minutes to keep looking once the run is finished
+AFTER = 30  # minutes without news to keep looking once the run is finished
 
 
 def clock(t=None):
@@ -46,6 +47,9 @@ def alive():
 def start(a):
     if alive():
         sys.exit("a watcher is already running for this folder; stop it first")
+    cfg, state = record.jload(record.CONFIG, {}), record.jload(record.STATE, None)
+    if a.tell and state and not all(tell.roles(cfg, state)):
+        sys.exit(f"--tell: {tell.nobody(cfg, state)}. Without --tell the page is recorded all the same")
     STOP.unlink(missing_ok=True)
     KEEPER.mkdir(parents=True, exist_ok=True)
     cmd = [sys.executable, str(Path(__file__).resolve()), "run", "--hours", str(a.hours), "--every", str(a.every), *(["--tell"] if a.tell else []), *(["--serve", str(a.serve)] if a.serve else []), "--page", a.page]
@@ -76,15 +80,16 @@ def run(a):
         serve.start(HERE.parent, a.page, a.serve)
     threading.Thread(target=beat, daemon=True).start()
     say(f"watching until {note['until']}, every {a.every:g} min" + (", telling" if a.tell else "") + (f", page on http://127.0.0.1:{a.serve}/" if a.serve else ""))
-    until, over, told = time.time() + a.hours * 3600, None, False
+    until, over, read = time.time() + a.hours * 3600, None, 0  # over: when a finished run last had news
     while time.time() < until and not STOP.exists():
         if over is None or time.time() - over < AFTER * 60:
             try:
                 with record.alone():
                     line = record.once()
-                    done = record.jload(record.PULSE, {}).get("run", {}).get("state") == "done"
-                    out = tell.Pass().run(deep=done and not told) if a.tell and not (done and told) else []
-                over, told = (over or time.time(), told or a.tell) if done else (None, False)
+                    done, n = record.jload(record.PULSE, {}).get("run", {}).get("state") == "done", record.jload(record.STATE, {}).get("n", 0)
+                    over, read = (over if over and n == read else time.time()) if done else None, n
+                    p = tell.Pass() if a.tell else None
+                    out = p.run(deep=done) if p and (not done or p.owed()) else []
                 if out != ["no news worth a model"]:
                     say(" | ".join([line, *out]))
             except (Exception, SystemExit) as exc:  # a pass may fail, for example while the disk is full; the next one tries again

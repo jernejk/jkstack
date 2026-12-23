@@ -7,18 +7,22 @@
       --owner Sam --lanes "orch:Orchestrator,opus:Opus lane,sol:Sol lane" [--budget 1500] [--tz UTC] [--lead-log LEAD-LOG.md]   # by hand
 
 With --source, title, start, lanes and the first pictures come from the transcript, whether the run starts now, is half done or finished.
+--deny FILE names words that must never reach the page or a model, one per line; give it here, so that it counts from the first pass.
 
 Creates <folder>/live-timeline.html and <folder>/live/ (events.json, SCHEMA.md, scripts, keeper/config.json).
-Refuses to overwrite an existing timeline unless --force; --upgrade replaces only the page and scripts.
+--upgrade replaces only the page and scripts. --force starts over: it moves the page and live/, backups included, into a new
+timeline-before-<time>/ folder and deletes nothing. It refuses while something still records into them.
 Inside a T3 thread ($T3CODE_THREAD_ID, or --t3-thread ID) it records run.t3 and watches that thread; --no-t3 turns that off.
 --upgrade never edits the feed: when run.t3 is missing it prints the patch.py command that adds it.
 """
 import argparse
+import contextlib
 import json
 import os
 import re
 import shutil
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -88,8 +92,26 @@ def now_iso(tz):
         return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def put_aside(root, page):
+    """Move the page and its record into a folder of their own. Nothing is deleted: the vault may hold the only copy of a file."""
+    keeper = root / "live/keeper"
+    with contextlib.suppress(OSError, ValueError):
+        note = json.loads((keeper / "watch.json").read_text(encoding="utf-8"))
+        if not note.get("ended") and time.time() - note.get("beat", 0) < 75:
+            sys.exit("--force: a watcher still records into this folder; stop it with python3 live/watch.py stop")
+    with contextlib.suppress(OSError):
+        if time.time() - (keeper / "lock").stat().st_mtime < 1800:
+            sys.exit(f"--force: a pass is still running; if not, delete {keeper / 'lock'}")
+    aside = root / f"timeline-before-{datetime.now():%Y%m%d-%H%M%S}"
+    aside.mkdir()
+    (root / "live").rename(aside / "live")
+    if page.is_file():
+        page.rename(aside / page.name)
+    print(f"the earlier timeline is in {aside}")
+
+
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder")
     ap.add_argument("--title", help="default: the run's own title with --source, else Live timeline")
     ap.add_argument("--source", action="append", default=[], help="record this transcript: auto, t3:<thread>, claude:<session>, codex:<thread>")
@@ -99,8 +121,9 @@ def main():
     ap.add_argument("--currency", default="US$")
     ap.add_argument("--tz", default=local_tz())
     ap.add_argument("--page", default="live-timeline.html")
-    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--force", action="store_true", help="start over; the earlier page and its record move to timeline-before-<time>/")
     ap.add_argument("--upgrade", action="store_true", help="refresh page + scripts + SCHEMA, keep events and config")
+    ap.add_argument("--deny", metavar="FILE", help="words and phrases that must never reach the page or a model, one per line")
     ap.add_argument("--lead-log", help="lead log path (relative to the work folder): collect.py turns it into a draft patch")
     ap.add_argument("--t3-thread", help="T3 thread id; default $T3CODE_THREAD_ID")
     ap.add_argument("--no-t3", action="store_true", help="don't record run.t3 or watch this T3 thread")
@@ -118,12 +141,22 @@ def main():
     if off and not (int(off[1]) < 24 and int(off[2]) < 60):
         sys.exit(f"--tz {a.tz}: a UTC offset must be under 24:00 with minutes under 60")
 
+    if a.deny and not Path(a.deny).expanduser().is_file():
+        sys.exit(f"--deny {a.deny}: there is no such file")
+
     root = Path(a.folder).expanduser().resolve()
     live = root / "live"
     page = root / a.page
     exists = (live / "events.json").exists()
     if exists and not (a.force or a.upgrade):
         sys.exit(f"{live / 'events.json'} exists; use --upgrade to refresh the page and scripts, or --force to start over")
+    deny = {"wordsFromDirs": [], "wordsFile": "", "phrases": []}
+    if a.force and live.is_dir():
+        with contextlib.suppress(OSError, ValueError, AttributeError):  # what had to stay out still has to
+            deny.update(json.loads((live / "keeper/config.json").read_text(encoding="utf-8")).get("deny") or {})
+        put_aside(root, page)
+    if a.deny:
+        deny["wordsFile"] = str(Path(a.deny).expanduser().resolve())
     (live / "keeper").mkdir(parents=True, exist_ok=True)
     page.write_text(build_page(), encoding="utf-8")
     for s in SCRIPTS:
@@ -188,7 +221,7 @@ def main():
         feed["headline"]["spend"] = {"usd": 0, "budgetUsd": a.budget, "currency": a.currency, "byLane": {}, "asOf": now}
     (live / "events.json").write_text(json.dumps(feed, indent=2, ensure_ascii=False) + "\n")
     cfg_path = live / "keeper/config.json"
-    if not cfg_path.exists() or a.force:
+    if not cfg_path.exists():
         cfg = {
             "sources": ["STATUS.md", "*/STATUS.md", "*/FINDINGS.md"],
             "exclude": ["/private/"],
@@ -199,7 +232,7 @@ def main():
             "statusStaleMin": 20,
             "t3": {"root": thread or "", "titles": [], "quietAfterMin": 30},
             "spend": {"sources": [], "budgetUsd": a.budget, "currency": a.currency, "step": 100, "lane": lanes[1]["id"] if len(lanes) > 1 else owner_id},
-            "deny": {"wordsFromDirs": [], "wordsFile": "", "phrases": []},
+            "deny": deny,
             "blockedLinks": "",
         }
         if a.lead_log:
@@ -229,7 +262,7 @@ def main():
     if a.source:
         import record
         with record.alone():
-            print("record " + record.once())
+            print("record " + record.once(whole=True))
         title = record.jload(record.PULSE, {}).get("run", {}).get("title")
         if title and not named:
             record.feed.send({"run": {"title": title[:90]}})
