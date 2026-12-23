@@ -20,7 +20,7 @@ import contextlib
 import json
 import os
 import re
-import shutil
+import socket
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -110,6 +110,23 @@ def put_aside(root, page):
     print(f"the earlier timeline is in {aside}")
 
 
+def put(to, data):
+    """Write one file of the run folder. A link that stands there is replaced, never followed."""
+    if to.is_symlink():
+        to.unlink()
+    to.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+def free_port(first=8471):
+    """The first port from here on where nobody answers on this machine."""
+    for port in range(first, first + 40):
+        with socket.socket() as s:
+            s.settimeout(1)
+            if s.connect_ex(("127.0.0.1", port)):
+                return port
+    return first
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder")
@@ -158,21 +175,21 @@ def main():
     if a.deny:
         deny["wordsFile"] = str(Path(a.deny).expanduser().resolve())
     (live / "keeper").mkdir(parents=True, exist_ok=True)
-    page.write_text(build_page(), encoding="utf-8")
+    put(page, build_page())
     for s in SCRIPTS:
-        shutil.copyfile(SKILL / "scripts" / s, live / s)
+        put(live / s, (SKILL / "scripts" / s).read_bytes())
     (live / "readers").mkdir(exist_ok=True)
     for source in sorted((SKILL / "scripts/readers").glob("*.py")):
-        shutil.copyfile(source, live / "readers" / source.name)
+        put(live / "readers" / source.name, source.read_bytes())
     (live / "work").mkdir(exist_ok=True)
     for guide in sorted((SKILL / "work").glob("*.md")):
-        shutil.copyfile(guide, live / "work" / guide.name)
-    shutil.copyfile(SKILL / "references/front.md", live / "FRONT.md")
-    (live / ".gitignore").write_text("# private: backed-up files, the transcript's signals, the config\nvault/\nkeeper/\n", encoding="utf-8")
-    shutil.copyfile(SKILL / "references/schema.md", live / "SCHEMA.md")
-    shutil.copyfile(SKILL / "references/lead-log.md", live / "LOG-TAGS.md")
+        put(live / "work" / guide.name, guide.read_bytes())
+    put(live / "FRONT.md", (SKILL / "references/front.md").read_bytes())
+    put(live / ".gitignore", "# private: backed-up files, the transcript's signals, the config\nvault/\nkeeper/\n")
+    put(live / "SCHEMA.md", (SKILL / "references/schema.md").read_bytes())
+    put(live / "LOG-TAGS.md", (SKILL / "references/lead-log.md").read_bytes())
     brief = (SKILL / "references/keeper-brief.md").read_text(encoding="utf-8")
-    (live / "KEEPER.md").write_text(brief.replace("](lead-log.md)", "](LOG-TAGS.md)"), encoding="utf-8")
+    put(live / "KEEPER.md", brief.replace("](lead-log.md)", "](LOG-TAGS.md)"))
     t3_run, thread = t3_detect(a)
     if a.upgrade and exists:
         print(f"upgraded {page} and {live}/ scripts; events and config untouched")
@@ -223,7 +240,7 @@ def main():
     }
     if a.budget:
         feed["headline"]["spend"] = {"usd": 0, "budgetUsd": a.budget, "currency": a.currency, "byLane": {}, "asOf": now}
-    (live / "events.json").write_text(json.dumps(feed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    put(live / "events.json", json.dumps(feed, indent=2, ensure_ascii=False) + "\n")
     cfg_path = live / "keeper/config.json"
     if not cfg_path.exists():
         cfg = {
@@ -243,8 +260,8 @@ def main():
             cfg["leadLog"] = a.lead_log
         if a.source:
             cfg["record"] = {"sources": a.source, "feed": True}
-        cfg_path.write_text(json.dumps(cfg, indent=2) + "\n")
-    (live / "README.md").write_text(
+        put(cfg_path, json.dumps(cfg, indent=2) + "\n")
+    put(live / "README.md",
         f"# live/\n\nFeed for **`../{a.page}`** — {a.title}.\n\n"
         "The page reads four files and looks again every 60 s. Each has one writer:\n\n"
         "- `events.json`, the story: change it only through `python3 live/patch.py --patch live/keeper/patch.json` (or the patch JSON on stdin), which validates and installs atomically.\n"
@@ -264,11 +281,14 @@ def main():
         import record
         with record.alone():
             print("record " + record.once(whole=True))
-        title = record.jload(record.PULSE, {}).get("run", {}).get("title")
-        if title and not named:
-            record.feed.send({"run": {"title": title[:90]}})
-        print("next   python3 live/watch.py start --hours 12 --tell --serve 8471   (from the folder; without --tell it costs no tokens)\n"
-              "       python3 live/tell.py --deep   tells a finished run")
+        run = record.jload(record.PULSE, {}).get("run", {})
+        if run.get("title") and not named:
+            record.feed.send({"run": {"title": run["title"][:90]}})
+        if run.get("state") == "done":
+            print("next   python3 live/tell.py --deep   tells the finished run once (from the folder)\n"
+                  f"       python3 live/watch.py start --hours 12 --serve {free_port()}   shows it, for no tokens, and notices when the run goes on")
+        else:
+            print(f"next   python3 live/watch.py start --hours 12 --tell --serve {free_port()}   (from the folder; without --tell it costs no tokens)")
 
 
 if __name__ == "__main__":

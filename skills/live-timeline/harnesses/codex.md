@@ -10,7 +10,7 @@ The recorder reads the rollout file and those of the agents it spawned. Each bec
 
 **The models.** `live/tell.py` calls `codex exec` with its own short instructions and with apps, plugins, web search and shell switched off, in an empty folder. That starts at about 6,000 tokens instead of 15,000. If `claude` is installed as well and the owner agrees that a second provider reads the run, `"scout": "haiku"` in `keeper/config.json` starts at about 1,000.
 
-**Show it.** `python3 live/serve.py . --port 8471` needs permission to open a local port. Without it: `python3 live/export.py page.html` and open the file.
+**Show it.** `python3 live/watch.py start … --serve 8471` needs permission to open a local port. Without it: `python3 live/export.py page.html` and open the file.
 
 **Steering.** The buttons copy a complete message for the owner to paste into the thread.
 

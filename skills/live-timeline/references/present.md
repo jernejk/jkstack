@@ -2,7 +2,7 @@
 
 ## On this machine
 
-`python3 live/watch.py start --hours 12 --serve 8471` serves it as long as it watches. `python3 live/serve.py . --port 8471` serves it alone.
+`python3 live/watch.py start --hours 12 --serve 8471` serves it until its deadline, also when your session is over. `python3 live/serve.py . --port 8471` serves it from a terminal that stays open.
 Both answer on 127.0.0.1 only, from an allow-list: the page, the feed, the three Overview files, and media in `live/media|thumbs|full|shots`.
 The vault, the signals and the config answer 404. Don't use `python3 -m http.server` in the run folder: it would serve all of them.
 

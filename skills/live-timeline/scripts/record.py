@@ -178,9 +178,9 @@ def mentions(text):
 def recover():
     """Take back what a pass wrote after its last save when it was killed, a torn line included: the next one reads those messages again."""
     state = validate.recorded() or {"size": 0}
-    with contextlib.suppress(OSError):
-        if "size" in state and SIGNALS.stat().st_size > state["size"]:
-            os.truncate(SIGNALS, state["size"])
+    with contextlib.suppress(OSError), validate.own(SIGNALS, "r+b") as f:
+        if "size" in state and f.seek(0, 2) > state["size"]:
+            f.truncate(state["size"])
 
 
 def ready(cfg):
@@ -411,7 +411,15 @@ class Recorder:
 
     def cleanse(self):
         """A word may join the deny list when the page holds it already: take it out of the story, the Overview and its own blocks."""
-        story, page = jload(feed.FEED, {}), front.load()
+        def held(path):
+            """What a file of the page holds. One that somebody broke by hand is left to them and stops no recording, unless a denied word stands in it."""
+            try:
+                return validate.kept(path) or {}
+            except validate.Unreadable:
+                if path.exists() and validate.denied(path.read_text(encoding="utf-8", errors="replace"), self.cfg):
+                    raise
+                return {}
+        story, page = held(feed.FEED), held(front.FRONT)
         if validate.denied(story, self.cfg):
             clean = self.hide(story)
             if (story.get("run") or {}).get("tz"):
@@ -483,7 +491,7 @@ class Recorder:
             row["n"] = self.state["n"]
         KEEPER.mkdir(parents=True, exist_ok=True)
         vault.save(self.vault)
-        with open(SIGNALS, "a", encoding="utf-8") as f:
+        with validate.own(SIGNALS, encoding="utf-8") as f:
             for row in self.new:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
             f.flush()

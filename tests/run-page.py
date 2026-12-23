@@ -188,7 +188,7 @@ class RunPage(unittest.TestCase):
     def test_a_claude_code_session_becomes_lanes_messages_and_files(self):
         self.claude()
         work, out = self.init("claude:11111111-2222-4333-8444-555555555555")
-        self.assertIn("next   python3 live/watch.py start", out)
+        self.assertRegex(out, r"next   python3 live/tell\.py --deep .*\n +python3 live/watch\.py start --hours 12 --serve \d{4}  ", "a finished run is told once and shown")
         pulse, feed = self.load(work, "pulse.json"), self.load(work, "events.json")
         self.assertEqual([(x["id"], x["state"], x["model"]) for x in pulse["lanes"]], [("lead", "done", "claude-opus-5-6"), ("review-home", "done", "claude-sonnet-5-6")])
         self.assertEqual([(y["text"][:12], y.get("asked")) for y in pulse["you"]], [("Make the hom", None), ("Warm", "Which look?")])
@@ -213,7 +213,8 @@ class RunPage(unittest.TestCase):
 
     def test_a_t3_thread_brings_its_children_and_its_open_question(self):
         root = self.t3()
-        work, _ = self.init(f"t3:{root}")
+        work, out = self.init(f"t3:{root}")
+        self.assertRegex(out, r"next   python3 live/watch\.py start --hours 12 --tell --serve \d{4}  ")
         pulse, feed = self.load(work, "pulse.json"), self.load(work, "events.json")
         self.assertEqual({x["id"]: x["state"] for x in pulse["lanes"]}, {"lead": "running", "checkout": "done"})
         self.assertEqual([a["text"] for a in pulse["asks"]], ["Card or invoice first?"])
@@ -397,6 +398,11 @@ class RunPage(unittest.TestCase):
             self.assertIn("Nothing is waiting on you", self.live(work, "brief.py", "--blockers").stdout, "the owner's own questions stay in reach")
         run(sys.executable, SKILL / "scripts/init.py", work, "--upgrade", env=self.env)
         self.assertIn("an earlier version recorded this page", self.live(work, "export.py", work / "no.html", ok=False).stderr, "newer scripts do not know it either")
+        file.unlink()
+        file.symlink_to(self.base / "gone.json")
+        for script, *args in (("record.py",), ("tell.py",), ("export.py", work / "no.html"), ("brief.py", "--since", "all")):
+            self.assertIn("a link to a file that is not there", self.live(work, script, *args, ok=False).stderr, script)
+        self.assertFalse((work / "no.html").exists())
 
     def test_without_its_deny_list_nothing_is_written(self):
         deny = self.base / "deny.txt"
@@ -419,6 +425,10 @@ class RunPage(unittest.TestCase):
         config.write_text(good[:-3])
         refused("")
         self.assertIn("config.json cannot be read", self.live(work, "record.py", ok=False).stderr)
+        config.unlink()
+        config.symlink_to(self.base / "gone.json")
+        refused("config.json cannot be read")
+        config.unlink()
         config.write_text(good)
         deny.write_bytes(b"\xff\xfe\x00f")
         refused("cannot be read")
@@ -446,7 +456,17 @@ class RunPage(unittest.TestCase):
         book.write_text('{"calls": [', encoding="utf-8")
         self.assertIn("nothing told: keeper/tell.json cannot be read", self.live(work, "tell.py", ok=False).stderr, "a day's limit does not start again by accident")
         self.assertEqual(book.read_text(encoding="utf-8"), '{"calls": [')
-        self.live(work, "record.py")
+        page, broken = work / "live/front.json", '{"hero": {"headline": "The falcon is warm"}, "blocks": ['
+        page.write_text(broken, encoding="utf-8")
+        for args in ({"input": '{"hero": {"lede": "More."}}'}, {}):
+            done = self.live(work, "front.py", *([] if args else ["--show"]), ok=False, **args)
+            self.assertIn("front.json cannot be read", done.stderr)
+            self.assertIn("front-history.jsonl has every patch", done.stderr)
+        self.goes_on(path, (60, "user", "Go on"))
+        self.assertIn("1 new signals", self.live(work, "record.py").stdout, "what somebody broke stops no recording")
+        self.config(work, deny={"phrases": ["falcon"]})
+        self.assertIn("front.json cannot be read", self.live(work, "record.py", ok=False).stderr, "unless a denied word stands in it")
+        self.assertEqual(page.read_text(encoding="utf-8"), broken)
 
     def test_no_tool_writes_through_a_link(self):
         path, deny, other = self.claude(), self.base / "deny.txt", self.base / "mine.txt"
@@ -474,6 +494,25 @@ class RunPage(unittest.TestCase):
         self.assertIn("•••", (live / "front/own.html").read_text(encoding="utf-8"))
         self.assertEqual([p.name for p in names if p.is_symlink()], [])
         self.assertEqual([p.name for p in live.rglob(".*.tmp")], [], "nothing is left behind")
+        other.write_text("mine " * 2000)
+        for name, args in (("signals.jsonl", ("record.py",)), ("signals.jsonl", ("record.py", "--digest", "900")), ("front-history.jsonl", ("front.py",)), ("watch.log", ("watch.py", "start", "--hours", "0.05"))):
+            file = live / "keeper" / name
+            was = file.rename(self.base / "aside") if file.exists() else None
+            file.symlink_to(other)
+            done = self.live(work, *args, ok=False, input='{"hero": {"lede": "Warmer."}}')
+            if "--digest" not in args:
+                self.assertNotEqual(done.returncode, 0, name)
+                self.assertIn(f"keeper/{name} is a link", done.stderr)
+            self.assertEqual(other.read_text(), "mine " * 2000, args)
+            file.unlink()
+            if was:
+                was.rename(file)
+        for p in (live / "patch.py", live / "work/bug.md", work / "live-timeline.html"):
+            p.unlink()
+            p.symlink_to(other)
+        run(sys.executable, SKILL / "scripts/init.py", work, "--upgrade", env=self.env)
+        self.assertEqual(other.read_text(), "mine " * 2000, "an upgrade changes only the run folder")
+        self.assertEqual((live / "patch.py").read_bytes(), (SKILL / "scripts/patch.py").read_bytes())
 
     def test_a_word_that_is_denied_later_leaves_the_page(self):
         deny = self.base / "deny.txt"
@@ -903,6 +942,19 @@ class RunPage(unittest.TestCase):
         self.assertIn("0 new signals", self.live(work, "watch.py", "status").stdout)
         self.assertIn("stopped", self.live(work, "watch.py", "stop").stdout)
         self.assertIn("no watcher is running", self.live(work, "watch.py", "status").stdout)
+
+    def test_the_watcher_goes_on_looking_after_the_end(self):
+        work, _ = self.init("claude:" + str(self.claude()))
+        self.assertEqual(self.load(work, "pulse.json")["run"]["state"], "done")
+        out = self.inside(work, """
+import argparse, types, watch
+now, passes = [1_800_000_000.0], []
+watch.time = types.SimpleNamespace(time=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+watch.threading = types.SimpleNamespace(Thread=lambda **kw: types.SimpleNamespace(start=lambda: None))
+watch.record.once = lambda: passes.append(now[0]) or "0 new signals {}"
+watch.run(argparse.Namespace(hours=3, every=10, tell=False, serve=None, page="live-timeline.html"))
+print("passes:", len(passes))""").stdout
+        self.assertIn("passes: 18", out, "a finished run can be picked up again, and a look takes no tokens")
 
     def test_the_server_answers_the_allow_list_and_nothing_else(self):
         work, _ = self.init("claude:" + str(self.claude()))

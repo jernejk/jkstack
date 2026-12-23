@@ -18,5 +18,5 @@ The recorder reads T3's local database (`~/.t3/userdata/statev2.sqlite`, or unde
 
 **Good to know**
 - An answer to a question counts as the owner's message, with the question as its context.
-- A thread that finished can be picked up again. The watcher looks for another half hour; after that run `live/record.py` once and start it again.
+- A thread that finished can be picked up again. The watcher notices until its deadline; after that, start it again. "It is finished" may be out of date by the time you read it: look at the lanes that the recorder prints.
 - The thread's pull requests come from `pull_request_create` and `gh pr create` alike.

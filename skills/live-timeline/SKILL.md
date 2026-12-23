@@ -35,7 +35,7 @@ Put the run folder outside the repository, or ignore it: it holds private copies
 Then, from the run folder:
 
 - **It is running:** `python3 live/watch.py start --hours 12 --tell --serve 8471`. A small detached process records every ten minutes and lets the models tell. You don't wait for it and your context stays free. Without `--tell` nothing is spent and the page still shows results, pictures, feedback, lanes and the time left.
-- **It is finished:** `python3 live/tell.py --deep`.
+- **It is finished:** `python3 live/tell.py --deep`, then `python3 live/watch.py start --hours 12 --serve 8471`. That shows the page for no tokens and notices when somebody picks the run up again.
 
 Models read what the run and its helpers said, so only the lead's own provider is asked: Haiku 5.5 and Sonnet 5.6 for a Claude run, Luna 6 and Sol 6.2 for a Codex run. If its command is missing, or the lead was switched from one provider to the other, no model is asked and you are told what can be set. A day has a limit of 400,000 tokens and 16 redraws, checked before every call. Presets, limits and other commands: `python3 live/tell.py --help`. Never raise the limits in `keeper/config.json` or add a provider without the owner's word. No model command here? `live/tell.py --print scout` gives the prompt, `--apply scout FILE` takes any agent's answer.
 
@@ -63,7 +63,7 @@ You decide what a good visual is. Ask of each block: would the owner miss it? A 
 
 ## 5. Show it
 
-`watch.py --serve` or `python3 live/serve.py .` serves the page and the media it uses from an allow-list, on this machine only. Never serve the folder with a plain file server: the vault, the signals and the config are private. For a phone, a link without a server, Stage (the run as slides) and progress mails read [references/present.md](references/present.md).
+`live/watch.py start … --serve PORT` serves the page and the media it uses from an allow-list, on this machine only, until its deadline. It outlives your session; a server that you put into the background yourself may end with it, and the address you gave leads nowhere. Never serve the folder with a plain file server: the vault, the signals and the config are private. For a phone, a link without a server, Stage (the run as slides) and progress mails read [references/present.md](references/present.md).
 
 Look at the page yourself before you hand it over: desktop and phone width, light and dark.
 
@@ -74,7 +74,7 @@ The watcher tells a finished run one last time by itself. Otherwise run `python3
 - Every message of the owner has an answer: what it pushed further, fixed or added, or why not.
 - The first thing on the page is the result itself: something to open, play, read or compare.
 - "It works" says who checked it and how. What nobody checked is in an `open` block.
-- Stop the watcher: `python3 live/watch.py stop`.
+- Nobody needs the page any more? `python3 live/watch.py stop`. Otherwise it ends at its deadline.
 
 **A video of it** (what changed, or how far it is and where it is heading): the `run-film` skill reads this folder.
 

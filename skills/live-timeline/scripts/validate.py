@@ -55,6 +55,14 @@ def put(path, data):
         new.unlink(missing_ok=True)
 
 
+def own(path, mode="a", **how):
+    """Open a file that the tools write into where it stands, such as a log. A link there is refused: what it leads to is not theirs to change."""
+    path = Path(path)
+    if path.is_symlink():
+        raise Unreadable(f"{path.parent.name}/{path.name} is a link, and the tools only write into files of their own")
+    return open(path, mode, opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NOFOLLOW", 0), 0o666), **how)
+
+
 def kept(path):
     """A file that the tools keep for themselves, as an object, or None when there is none. A damaged one stops the work: nobody can say what it held."""
     path = Path(path)
@@ -64,7 +72,9 @@ def kept(path):
             return data
         why = "it is empty"
     except FileNotFoundError:
-        return None
+        if not path.is_symlink():
+            return None
+        why = "it is a link to a file that is not there"
     except (OSError, ValueError) as exc:
         why = str(exc)
     raise Unreadable(f"{path.parent.name}/{path.name} cannot be read: {why}")
@@ -131,9 +141,9 @@ def config():
     """keeper/config.json, or nothing when there is none."""
     try:
         return json.loads(CONFIG.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return {}
     except (OSError, ValueError) as exc:
+        if isinstance(exc, FileNotFoundError) and not CONFIG.is_symlink():
+            return {}
         raise Unreadable(f"live/keeper/config.json cannot be read, and it says what must stay out: {exc}") from None
 
 

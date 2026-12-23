@@ -432,10 +432,7 @@ def main():
 
 
 def write_state(state, target):
-    target.parent.mkdir(exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(json.dumps(state) + "\n")
-    tmp.replace(target)
+    validate.put(target, json.dumps(state) + "\n")
 
 
 def collect(commit=False, state_out=None, reset=False):

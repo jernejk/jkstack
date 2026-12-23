@@ -190,7 +190,9 @@ def beside(extra, folder):
 
 def check():
     """(the config, the feed) when the feed passes every check, deny list included."""
-    cfg = json.loads(validate.CONFIG.read_text(encoding="utf-8"))
+    if not os.path.lexists(validate.CONFIG):
+        raise ValueError("live/keeper/config.json is not there, and it says what must stay out")
+    cfg = validate.config()
     validate.deny_rx(cfg)  # says so when the list cannot be read
     validate.recorded()
     feed = take("live/events.json")

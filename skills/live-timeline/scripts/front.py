@@ -164,11 +164,11 @@ TYPES = {
 
 
 def load():
+    """The Overview, or an empty one before the first patch. A damaged one stops the work, because the next patch would write over it."""
     try:
-        data = json.loads(FRONT.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {"v": 1}
-    except (OSError, ValueError):
-        return {"v": 1}
+        return validate.kept(FRONT) or {"v": 1}
+    except validate.Unreadable as exc:
+        raise validate.Unreadable(f"{exc}. Repair it, or move it away and start the Overview anew; keeper/front-history.jsonl has every patch") from None
 
 
 def now():
@@ -367,7 +367,7 @@ def apply(patch, lenient=False, by=None):
         vault.refresh(m, want=used(front), auto=(validate.config().get("record") or {}).get("show", 24))
     validate.put(FRONT, json.dumps(front, ensure_ascii=False, indent=1) + "\n")
     HISTORY.parent.mkdir(parents=True, exist_ok=True)
-    with open(HISTORY, "a", encoding="utf-8") as f:
+    with validate.own(HISTORY, encoding="utf-8") as f:
         f.write(json.dumps({"t": t, "patch": patch}, ensure_ascii=False) + "\n")
     return [], notes
 
