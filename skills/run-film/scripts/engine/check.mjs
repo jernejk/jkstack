@@ -36,15 +36,16 @@ const STAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:
 const CLOCK = /(?<![\d:])(\d{1,2}):([0-5]\d)(?::\d{2})?(?:\s?([ap])\.?m\b\.?)?(?![\d:])/gi
 // The numbers of a text. "2 million" is 2000000, give or take what its last digit leaves open, and "17 h 42 min" is 1062 minutes. A plain 0, 1 or 2
 // is a word like any other (small); with a unit or a price it measures something.
-const GREAT = {hundred: 1e2, thousand: 1e3, k: 1e3, million: 1e6, M: 1e6, billion: 1e9, bn: 1e9}, LONG = /(\d+)\s?h(?:ours?|rs?)?\s(\d{1,2})\s?m(?:in(?:ute)?s?)?\b/gi
+const GREAT = {dozen: 12, hundred: 1e2, thousand: 1e3, k: 1e3, million: 1e6, M: 1e6, billion: 1e9, bn: 1e9, trillion: 1e12}, LONG = /(\d+)\s?h(?:ours?|rs?)?\s(\d{1,2})\s?m(?:in(?:ute)?s?)?\b/gi
 const UNITS = ['x|times|fold|percent|per cent|pct', '[nµμum]?s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|days?|weeks?|months?|years?', '[kKMGTP]?i?B|bytes?|[kKMGT]?bits?|[kKMGT]b|[kMGT]?bps', '[kMGT]?Hz|[mkMG]?(?:V|W|Wh)|mA|m?Ah|kJ|kN|k?cal|[hkM]?Pa|K|deg|degrees?',
-  '[nµμcdmk]m|inch(?:es)?|ft|feet|yards?|miles?|met(?:er|re)s?|[µμmk]?g|grams?|kilos?|t|tons?|tonnes?|lbs?|oz|[mcdh]?[lL]|lit(?:er|re)s?', 'fps|px|pt|dpi|ppi|rpm|bpm|dB(?:TP)?|LUFS|LU', 'dollars?|cents?|euros?|pounds?|bucks|USD|AUD|NZD|CAD|EUR|GBP|CHF|JPY']
+  '[nµμcdmk]m|inch(?:es)?|ft|feet|yards?|miles?|met(?:er|re)s?|[µμmk]?g|grams?|kilos?|t|tons?|tonnes?|lbs?|oz|[mcdh]?[lL]|lit(?:er|re)s?', 'fps|px|pt|dpi|ppi|rpm|bpm|dB(?:TP)?|LUFS|LU', 'dollars?|cents?|euros?|pounds?|bucks|USD|AUD|NZD|CAD|EUR|GBP|CHF|JPY',
+  '(?:[Nn]ano|[Mm]icro|[Mm]illi|[Cc]enti|[Kk]ilo|[Mm]ega|[Gg]iga|[Tt]era)?(?:seconds?|bytes?|bits?|hertz|met(?:er|re)s?|lit(?:er|re)s?|grams?|pixels?|volts?|watts?|amps?|joules?|pascals?|calories)']
 const UNIT = new RegExp(`^[\\s-]?(?:[%‰×°€$£¥₹Ω]|(?:${UNITS.join('|')})\\b)`), PRICE = /(?:[$€£¥₹×]|\b(?:USD|AUD|NZD|CAD|EUR|GBP|CHF|JPY))\s?$/, small = (v, unit) => !unit && Number.isInteger(v) && Math.abs(v) < 3
 function numbers(t) {
   const text = bare(t).replace(CLOCK, ' ').replace(LONG, (_, h, m) => `${h * 60 + +m} min`)
   return [...text.matchAll(/(?<!\w)\d[\d,]*(?:\.\d+)?/g)].flatMap(m => {
-    const rest = text.slice(m.index + m[0].length), great = rest.match(/^\s?(hundred|thousand|million|billion|bn|k|M)\b/), times = GREAT[great?.[1]] ?? 1, before = text.slice(0, m.index), unit = UNIT.test(rest) || PRICE.test(before)
-    return m[0].replace(/,(?=\d{3}(?!\d))/g, '').split(',').filter(Boolean).map(d => ({d: Number(d) * times, text: d + (great?.[0] ?? ''), half: great ? times / 2 / 10 ** (d.split('.')[1]?.length ?? 0) : 0, unit, before, small: small(Number(d) * times, unit)}))
+    const rest = text.slice(m.index + m[0].length), great = rest.match(/^\s?(dozen|hundred|thousand|million|billion|trillion|bn|k|M)\b/), times = GREAT[great?.[1]] ?? 1, before = text.slice(0, m.index), unit = UNIT.test(rest) || PRICE.test(before)
+    return m[0].replace(/,(?=\d{3}(?!\d))/g, '').split(',').filter(Boolean).map(d => ({d: Number(d) * times, text: d + (great?.[0] ?? ''), half: great ? times / 2 / 10 ** (d.split('.')[1]?.length ?? 0) : 0, named: !unit && !great && NAMED.test(before), small: small(Number(d) * times, unit)}))
   })
 }
 const clocks = t => [...bare(t).matchAll(CLOCK)].map(([text, h, m, half]) => ({text, at: (half ? [h % 12 + (/p/i.test(half) ? 12 : 0)] : +h <= 12 ? [h % 12, h % 12 + 12] : [+h]).map(q => q * 60 + +m)}))
@@ -75,7 +76,7 @@ function unproven(film, r, scenes) {
   for (const [s, all] of scenes) {
     for (const [v, name, unit] of drawn(s)) if (!small(v, unit) && !known.has(v)) odd.add(`scene ${s.n}: ${v}${name ? ` for "${name}"` : ''}`)
     for (const [way, text] of all) if (!FREE.test(way) && !(s.type === 'code' && LINES.test(way)) && !text.replace(STAMP, '').match(/^$/)) {
-      for (const q of numbers(text)) if (!q.small && !(LABEL.test(way) && !q.unit && NAMED.test(q.before)) && !known.has(q.d) && !(q.half && [...known].some(v => Math.abs(v - q.d) <= q.half))) odd.add(`scene ${s.n}: ${q.text} in "${text}"`)
+      for (const q of numbers(text)) if (!q.small && !(LABEL.test(way) && q.named) && !known.has(q.d) && !(q.half && [...known].some(v => Math.abs(v - q.d) <= q.half))) odd.add(`scene ${s.n}: ${q.text} in "${text}"`)
       for (const c of clocks(text)) if (!c.at.some(q => minutes.has(q))) odd.add(`scene ${s.n}: ${c.text} in "${text}"`)
     }
   }
@@ -98,8 +99,7 @@ const SECRET = [[/[\w.+-]+@[\w-]+\.[\w.]+/, 'an e-mail address'], [/(?:\/Users\/
 // to stand alone. The words of a name may be joined in any way: "Blue Fox" is also "blue-fox" and "BlueFox".
 // Both are compared as the eye reads them: what cannot be seen is gone, and a letter and its accent are one character. A sign that stands for
 // letters or digits is read both ways, as a gap and as a part of the word: "Acme™" is "Acme" and "AcmeTM". A link counts decoded, too.
-const seen = t => String(t).replace(/[\p{DI}\ufff9-\ufffb]/gu, ''), eye = t => bare(seen(t).normalize('NFKC')), apart = t => seen(t).replace(/[\p{S}\p{Nl}\p{No}\p{Lm}ªº]/gu, c => c.normalize('NFKC') === c ? c : ' '), eyes = ([where, t]) => [...new Set([eye(t), eye(apart(t))])].map(q => [where, q])
-const link = t => { const d = String(t).replace(/(?:%[\da-f]{2})+/gi, m => { try { return decodeURIComponent(m) } catch { return m } }); return d === t ? t : `${t} ${d}` }
+const seen = t => String(t).replace(/[\p{DI}\ufff9-\ufffb]/gu, ''), eye = t => bare(seen(t).normalize('NFKC')), apart = t => seen(t).replace(/[\p{S}\p{Nl}\p{No}\p{Lm}ªº]/gu, c => c.normalize('NFKC') === c ? c : ' '), link = t => String(t).replace(/(?:%[\da-f]{2})+/gi, m => { try { return decodeURIComponent(m) } catch { return m } }), eyes = ([where, t]) => [...new Set([t, link(t)].flatMap(q => [eye(q), eye(apart(q))]))].map(q => [where, q])
 const HUMP = '(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll})', edge = c => /\p{L}/u.test(c) ? `(?:(?<!\\p{L})|(?!\\p{L})|${HUMP})` : /\p{N}/u.test(c) ? '(?:(?<!\\p{N})|(?!\\p{N}))' : ''
 // Every character is written as its number, so that none of them means something to the pattern: "ACME\Sam", "C++".
 const sign = c => `\\u{${c.codePointAt(0).toString(16)}}`, either = c => `(?:${[...new Set([c, c.toLowerCase(), c.toUpperCase()])].map(v => [...v].map(sign).join('')).join('|')})`
@@ -115,7 +115,7 @@ function leaks(lines, code, deny) {
   return look
 }
 // A scene of the film's own may hold its words in a module, or in one that this one loads.
-const private_ = (film, scenes, deny, folder) => leaks([['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, link(text)]))], film.own && folder ? sources(folder).flatMap(([name, text]) => [[name, text], [name, unescaped(text)]]) : [], deny)
+const private_ = (film, scenes, deny, folder) => leaks([['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, text]))], film.own && folder ? sources(folder).flatMap(([name, text]) => [[name, text], [name, unescaped(text)]]) : [], deny)
 // And what the drawn pictures really showed, as [scene, words]: a word may be put together from pieces, and no look into a module finds that.
 export const shown_ = (told, deny = []) => leaks([], told.map(([n, text]) => [n ? `scene ${n}` : 'a drawing that a module made beforehand', text]), deny)
 // The private words: --words FILE and the "deny" list of the run. A list that is named and cannot be read stops the work: without it nobody

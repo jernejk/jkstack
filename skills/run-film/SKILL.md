@@ -1,6 +1,6 @@
 ---
 name: run-film
-description: Makes a film of about a minute from a run of AI agents. A finished run becomes a recap - what was asked, what changed, what the owner's feedback did. A running one becomes a progress film - what works now, where it is heading, a loose time left, and what the owner can decide. A script drafts it from the live-timeline record for no tokens; you improve the words and pictures. Use for "make a video of what happened", "film this run", "show me how far it is".
+description: Makes a one-minute film of a run of AI agents. A finished run becomes a recap - what was asked, what changed, what the owner's feedback did. A running one becomes a progress film - what works now, where it is heading, a loose time left. A script drafts it from the live-timeline record for no tokens; you improve words and pictures. Use for "make a video of what happened" or "film this run".
 ---
 
 # Run film
