@@ -53,7 +53,9 @@ function open(folder) {
 }
 const stamp = (at, zone) => { const d = new Date(Date.parse(at) + zone * 60000), h = d.getUTCHours(); return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}` }
 const report = ({ok, look}) => { for (const t of ok) print('  ok    ' + t); for (const t of look) print('  LOOK  ' + t); return look.length }
-const check = set => { const got = words_(set.film, set.plan, set.r, set); set.known = got.look; return report(got) }
+// A film outlives its run, because it holds copies. The run's list of private words is not among them, and nobody may think that it was read.
+const alone = ({film, r}) => !r && (film.from || film.run || film.asOf) && !o.words
+const check = set => { const got = words_(set.film, set.plan, set.r, set); if (alone(set)) got.look.push('the run of this film is not where it was, so its list of private words was not read. Give the list with --words FILE before the film goes anywhere'); set.known = got.look; return report(got) }
 // What only the drawing shows: the size of the type, and private words that nobody could find in the texts.
 const after = (set, {small, told}) => {
   if (small.length) print('  LOOK  small type or too many words for the space:\n' + small.map(([t, v]) => `          ${typeof v === 'number' ? v + ' px' : v}: "${t}"`).join('\n'))

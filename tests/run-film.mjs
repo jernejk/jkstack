@@ -217,6 +217,15 @@ describe('what is bundled', () => {
   test('every automatic sound exists', () => { const s = json(join(SKILL, 'assets/sounds/sounds.json')), used = [...readFileSync(join(SKILL, 'scripts/engine/plan.mjs'), 'utf8').matchAll(/put\((?:[^'()]*\? )?'([\w-]+)'(?: : '([\w-]+)')?/g)].flatMap(m => [m[1], m[2]]).filter(Boolean); assert.ok(used.length > 10); for (const u of used) assert.ok(s[u], u) })
   test('music has a beat grid that goes forward', () => { for (const k of ['drive', 'warm']) { const m = music({music: k}); assert.ok(existsSync(m.file)); m.grid.forEach((g, i, all) => i && assert.ok(g[0] > all[i - 1][0] && g[1] > all[i - 1][1])) } })
   test('fonts come with their licence', () => { for (const f of ['Bricolage-Grotesque', 'JetBrains-Mono']) assert.match(readFileSync(join(SKILL, `assets/fonts/OFL-${f}.txt`), 'utf8'), /SIL Open Font License/i) })
+  test('a copy that somebody changed here stays, and is measured again', {skip: !FF && 'needs ffmpeg'}, () => {
+    const d = join(tmp, 'changed'), src = join(tmp, 'changed-src.png'), f = {scenes: [{type: 'show', media: src}]}; mkdirSync(d, {recursive: true}); make(src, '-f', 'lavfi', '-i', 'color=red:s=320x180', '-frames:v', '1')
+    const one = gather(f, d, null).table, [m] = Object.values(one); make(join(d, m.file), '-f', 'lavfi', '-i', 'color=blue:s=640x360', '-frames:v', '1')
+    const [again] = Object.values(gather(f, d, null, one).table); assert.deepEqual([again.file, again.w, again.h], [m.file, 640, 360])
+  })
+  test('what has ended has no time left, and a range counts from its own moment when nothing was recorded', () => {
+    const r = {front: {outlook: {low: 20, high: 90, at: at(0)}}, pulse: {run: {start: at(-60), state: 'running'}}, events: {}}
+    assert.equal(ahead(r).now, at(0)); assert.equal(ahead({...r, pulse: {run: {...r.pulse.run, state: 'done'}}}), null)
+  })
   test('a clip that was made again is measured again', {skip: !FF && 'needs ffmpeg'}, () => {
     const f = join(tmp, 'again'), clip = d => make(join(f, 'page.mp4'), '-f', 'lavfi', '-i', `color=c=blue:s=64x36:r=30:d=${d}`, '-pix_fmt', 'yuv420p'), film = {scenes: [{type: 'show', media: 'page.mp4'}]}; mkdirSync(f)
     clip(1); const one = gather(film, f, null, {}); assert.equal(one.table['page.mp4'].sec, 1); assert.deepEqual(gather(film, f, null, one.table).table, one.table)
@@ -279,6 +288,16 @@ test('the print of a film knows which modules drew it', () => {
 describe('the pictures', {skip: !(FF && CHROME) && 'needs ffmpeg and a Chrome'}, () => {
   const mean = file => { const d = ff(['-v', 'error', '-i', file, '-vf', 'scale=8:8', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], {raw: true}); return [0, 1, 2].map(c => { let v = 0; for (let i = c; i < d.length; i += 3) v += d[i]; return v / 64 }) }
   test('one board shows every key moment', () => { const f = join(tmp, 'drawn'); film(['new', run, '--out', f]); const r = film(['board', f]); assert.match(r.stdout, /colours: (dark|light)/); const m = probe(join(f, 'out/board.jpg')); assert.ok(m.w > 2000 && m.h > 700); assert.ok(statSync(join(f, 'out/board.jpg')).size > 60000) })
+  test('a film whose run is gone says that its private words were not read', () => {
+    const f = join(tmp, 'orphan'), file = join(f, 'film.json'), list = join(tmp, 'own-words.txt'); film(['new', run, '--out', f]); writeFileSync(file, JSON.stringify({...json(file), from: '../nowhere'})); writeFileSync(list, 'mallory\n')
+    assert.match(film(['plan', f]).stdout, /its list of private words was not read/); assert.doesNotMatch(film(['plan', f, '--words', list]).stdout, /was not read/)
+  })
+  test('a name with signs in it, a count without a start and a suspect nobody cleared are drawn', () => {
+    const f = join(tmp, 'odd names'), list = join(tmp, 'nan.txt'); writeFileSync(list, 'NaN\n'); make(join(f, '50% #1.png'), '-f', 'lavfi', '-i', 'color=red:s=1280x720', '-frames:v', '1')
+    writeFileSync(join(f, 'film.json'), JSON.stringify({title: 'Odd names', music: false, scenes: [{type: 'show', media: '50% #1.png', say: 'A name with *signs*'}, {type: 'count', items: [{of: 27, to: 27, label: 'tests pass'}], say: 'All of them *pass*'},
+      {type: 'hunt', suspects: [{text: 'The cache', verdict: 'unknown'}, {text: 'The index', verdict: 'cause'}], say: 'One is *left open*'}]}))
+    assert.doesNotMatch(film(['board', f, '--words', list]).stdout, /in the pictures/)
+  })
   test('a wipe shows the old picture, then the new one', () => {
     const f = join(tmp, 'wipe'); mkdirSync(f); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', music: false, look: {frame: 'full'}, scenes: [{type: 'wipe', before: 'a001', after: 'a002', labels: ['', ''], beats: 12}]})); film(['still', f, '--at', '0.5,5.5', '--scale', '0.25'])
     const [a, b] = ['0.50', '5.50'].map(t => mean(join(f, `out/still-${t}.jpg`))); assert.ok(a[2] > a[0] + 20, `blue first: ${a}`); assert.ok(b[0] > b[2] + 40, `orange after: ${b}`)

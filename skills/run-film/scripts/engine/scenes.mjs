@@ -127,6 +127,7 @@ export async function grow(g, s, t) {
   g.line([[x0, y], [x0 + step * (n - 1), y]], alpha(p.shape === 'full' ? T.paper : T.fg, .3), 6); g.line([[x0, y], [x0 + step * Math.max(0, i - 1 + k), y]], T.accent, 8)
   s.frames.forEach((f, j) => { const on = j < i || (j === i && (k > .5 || !i)); g.dot(x0 + j * step, y, j === i ? 17 : 12, on ? T.accent : p.shape === 'full' ? T.ink : T.bg, on ? null : alpha(p.shape === 'full' ? T.paper : T.fg, .6), 4); if (p.shape === 'full' && f.label) g.text(f.label, x0 + j * step, y + 66, {size: 42, align: 'center', fill: on ? T.paper : alpha(T.paper, .55), max: step - 24, least: 30}) })
   if (p.shape !== 'full') label(g, s.frames[i].label, p, p.b, 'right', 'new')
+  if (s.tag) label(g, s.tag, {shape: 'full', top: p.shape === 'full' ? 196 : 84}, null, p.shape === 'full' ? 'right' : 'left', 'new')
   speech(g, s, t, p)
 }
 
@@ -171,7 +172,7 @@ async function count_(g, s, t) {
 }
 // 27 things that pass or fail, ticked off one by one; what failed turns when the fix lands.
 function cells(g, s, t, a, o) {
-  const {T, ctx} = g, n = o.of, cols = Math.min(n, Math.ceil(Math.sqrt(n * 1680 / a.h * .62))), rows = Math.ceil(n / cols), gap = 18, w = (1680 - gap * (cols - 1)) / cols, h = Math.min(w * .72, (a.h - 150 - gap * (rows - 1)) / rows), from = number(o.from), bad = o.fails ?? Array.from({length: n - from}, (_, i) => Math.round((i + .7) * n / (n - from))), t0 = s.marks.steps[0], run = Math.max(.6, t0 - .3)
+  const {T, ctx} = g, n = o.of, cols = Math.min(n, Math.ceil(Math.sqrt(n * 1680 / a.h * .62))), rows = Math.ceil(n / cols), gap = 18, w = (1680 - gap * (cols - 1)) / cols, h = Math.min(w * .72, (a.h - 150 - gap * (rows - 1)) / rows), from = Number.isNaN(number(o.from)) ? number(o.to) : number(o.from), bad = o.fails ?? Array.from({length: n - from}, (_, i) => Math.round((i + .7) * n / (n - from))), t0 = s.marks.steps[0], run = Math.max(.6, t0 - .3)
   for (let i = 0; i < n; i++) {
     const at = .15 + run * (i + 1) / n * .9, miss = bad.includes(i + 1), turn = t0 + .1 + .16 * bad.indexOf(i + 1), fixed = miss && t >= turn && (number(o.to) >= n || bad.indexOf(i + 1) < number(o.to) - from), done = t >= at, since = fixed ? t - turn : t - at, k = done ? 1 + .2 * (1 - out(part(since, 0, .28))) : 1
     const x = X + (i % cols) * (w + gap), y = a.y + Math.floor(i / cols) * (h + gap), tone = !done ? alpha(T.fg, .25) : miss && !fixed ? T.bad : fixed ? T.accent : T.good
@@ -205,12 +206,12 @@ export async function trend(g, s, t) {
 export async function hunt(g, s, t) {
   const {T} = g, a = await board(g, s, t), n = s.suspects.length, few = n < 3, room = a.h - (s.fix ? 150 : 0), h = Math.min(few ? 220 : 150, room / n - 18), y0 = a.y + Math.max(6, (room - n * (h + 18)) * .4)
   s.suspects.forEach((q, i) => {
-    const at = s.marks.steps[i], y = y0 + i * (h + 18), k = back(part(t, at, at + .3)), judged = t - at - (n > 1 ? .75 : .5), cause = q.verdict === 'cause', on = part(judged, 0, .3); if (k <= 0) return
+    const at = s.marks.steps[i], y = y0 + i * (h + 18), k = back(part(t, at, at + .3)), judged = t - at - (n > 1 ? .75 : .5), cause = q.verdict === 'cause', open = q.verdict === 'unknown', on = part(judged, 0, .3); if (k <= 0) return
     g.pop(X, y + h / 2, lerp(.9, 1, k), () => g.fade(k, () => {
       const lit = cause && on > 0, w = 1680; g.box(X, y, w, h, 24, lit ? alpha(T.accent, on) : T.card, lit ? T.accent : T.line, 3)
-      const f = g.fit(q.text, {size: few ? 80 : Math.min(66, h * .5), least: few ? 52 : 40, width: w - (cause || q.verdict === 'part' ? 400 : 200), lines: few ? 2 : 1, role: 'text', lead: 1.1}); g.words(f, X + 44, y + h / 2 - f.height / 2, {align: 'left', fill: lit ? T.onAccent : T.fg, accent: lit ? T.onAccent : T.accent, edge: false, a: judged > 0 && !cause ? 1 - .5 * on : 1})
-      if (judged > 0 && !cause && q.verdict !== 'part') g.line([[X + 36, y + h / 2 + 4], [X + 36 + (f.width + 20) * out(on), y + h / 2 + 4]], T.bad, 8)
-      const x = X + w - 90; if (judged > 0) cause ? g.pill('the cause', X + w - 30, y + h / 2 - 34, {align: 'right', size: 44, fill: T.onAccent, colour: T.accent, a: on}) : q.verdict === 'part' ? g.pill('part of it', X + w - 30, y + h / 2 - 34, {align: 'right', size: 44, fill: T.warn, colour: T.ink, a: on}) : g.cross(x, y + h / 2, h * .22, T.bad)
+      const f = g.fit(q.text, {size: few ? 80 : Math.min(66, h * .5), least: few ? 52 : 40, width: w - (cause || open || q.verdict === 'part' ? 400 : 200), lines: few ? 2 : 1, role: 'text', lead: 1.1}); g.words(f, X + 44, y + h / 2 - f.height / 2, {align: 'left', fill: lit ? T.onAccent : T.fg, accent: lit ? T.onAccent : T.accent, edge: false, a: judged > 0 && !cause && !open ? 1 - .5 * on : 1})
+      if (judged > 0 && !cause && !open && q.verdict !== 'part') g.line([[X + 36, y + h / 2 + 4], [X + 36 + (f.width + 20) * out(on), y + h / 2 + 4]], T.bad, 8)
+      const x = X + w - 90; if (judged > 0) cause ? g.pill('the cause', X + w - 30, y + h / 2 - 34, {align: 'right', size: 44, fill: T.onAccent, colour: T.accent, a: on}) : open || q.verdict === 'part' ? g.pill(open ? 'not known' : 'part of it', X + w - 30, y + h / 2 - 34, {align: 'right', size: 44, fill: T.warn, colour: T.ink, a: on}) : g.cross(x, y + h / 2, h * .22, T.bad)
     }))
   })
   if (s.fix && t >= s.marks.fix[0]) { const since = t - s.marks.fix[0], y = a.low - 78; g.dot(X + 42, y, 42 * back(part(since, 0, .3)), T.good); g.tick(X + 42, y, 24, T.mode === 'light' ? '#fff' : T.ink, part(since, .1, .35)); const f = g.fit(s.fix, {size: 72, least: 46, width: 1560, lines: 2}); g.words(f, X + 116, y - f.height / 2 - 4, {since, align: 'left', fill: T.fg, edge: false}) }
@@ -372,7 +373,7 @@ async function title(g, s, t, {url} = {}) {
     g.scrim(1, f.height + tail + 340); const y = 1012 - tail - f.height; g.words(f, X, y, {align: 'left'}); if (q) g.words(q, X, y + f.height + 22, {since: now.since, align: 'left'}); if (url) g.pill(url, X, 1012 - 92, {size: 60, max: 1600, a: part(t, .5, .9)}); return shelf()
   }
   await g.backdrop(ref(s.back) ?? r, t)
-  if (shape === 'phone' || a < 1.1) { const p = place(g, r, s); picture(g, r, img, p, t, s.d); const w = p.words.w, f = g.fit(s.title, {size: 190, least: 84, width: w, lines: 3}), q = now && g.fit(now.text, {size: 80, least: 54, width: w, lines: 4}), room = s.say.length ? Math.max(...s.say.map(x => g.fit(x, {size: 80, least: 54, width: w, lines: 4}).height)) + 40 : 0, y = (H - f.height - room - (url ? 130 : 0)) / 2; g.words(f, X, y, {align: 'left', fill: T.fg, edge: false}); if (q) g.words(q, X, y + f.height + 40, {since: now.since, align: 'left', fill: T.fg, edge: false}); if (url) g.pill(url, X, y + f.height + room + 40, {size: 54, max: w - 60, a: part(t, .5, .9)}); return }
+  if (shape === 'phone' || a < 1.1) { const p = place(g, r, s); picture(g, r, img, p, t, s.d); const w = p.words.w, f = g.fit(s.title, {size: 190, least: 84, width: w, lines: 3}), q = now && g.fit(now.text, {size: 80, least: 54, width: w, lines: 4}), room = s.say.length ? Math.max(...s.say.map(x => g.fit(x, {size: 80, least: 54, width: w, lines: 4}).height)) + 40 : 0, y = (H - f.height - room - (url ? 130 : 0)) / 2; g.words(f, X, y, {align: 'left', fill: T.fg, edge: false}); if (q) g.words(q, X, y + f.height + 40, {since: now.since, align: 'left', fill: T.fg, edge: false}); if (url) g.pill(url, X, y + f.height + room + 40, {size: 54, max: w - 60, a: part(t, .5, .9)}); return shelf() }
   // A screenshot rises out of the bottom edge, under the title.
   const f = g.fit(s.title, {size: 170, least: 96, width: 1720, lines: 2}), q = now && g.fit(now.text, {size: 76, least: 56, width: 1640, lines: 2}), room = s.say.length ? Math.max(...s.say.map(x => g.fit(x, {size: 76, least: 56, width: 1640, lines: 2}).height)) + 26 : 0, y = g.dated ? 136 : 78, top = y + f.height + room + (url ? 120 : 0) + 56, w = Math.min(1560, (H - top + 260) * a), k = out(part(t, 0, .7))
   g.words(f, W / 2, y, {fill: T.fg, edge: false}); if (q) g.words(q, W / 2, y + f.height + 22, {since: now.since, fill: T.fg, edge: false}); if (url) g.pill(url, W / 2, y + f.height + room + 24, {align: 'center', size: 54, max: 1500, a: part(t, .5, .9)})

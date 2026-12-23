@@ -59,6 +59,7 @@ async function tile(g, scene, t, box) {                       // scene: one line
   const s = {...plan({scenes: [scene]}, null).scenes[0], n: 2, last: false}, c = new OffscreenCanvas(960, 540), x = c.getContext('2d'); x.scale(.5, .5)
   const kit = makeKit(x, g.T, g.media, (id, seconds) => g.shot({id, from: seconds}, 0)); kit.main = g.main; kit.zone = g.zone
   await scenes[scene.type](kit, s, Math.min(t, s.d - .05)); g.card(c, box)
+  for (const [text, size] of kit.small ?? []) g.small.set(text, size)      // what was too small in there is reported, too
 }
 ```
 

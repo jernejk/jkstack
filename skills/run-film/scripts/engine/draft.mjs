@@ -72,8 +72,9 @@ export function outlook(r) {
   return over ? {over: Math.round((Date.parse(r.pulse.asOf) - at) / 60000), options: o.options} : {...o, at}
 }
 export function ahead(r) {
+  if (r.pulse.run?.state === 'done' || r.events?.run?.done) return null  // what has ended, or stopped, has no time left
   const o = outlook(r), p = r.pulse.pace ?? {}, low = o.low ?? p.low, high = o.high ?? p.high; if (low === undefined || high === undefined) return null
-  const now = Date.parse(r.pulse.asOf ?? o.at), late = o.low === undefined ? 0 : Math.max(0, (now - o.at) / 60000), open = (r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead)
+  const now = r.pulse.asOf ? Date.parse(r.pulse.asOf) : o.at, late = o.low === undefined ? 0 : Math.max(0, (now - o.at) / 60000), open = (r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead)
   return {start: r.pulse.run?.start, now: new Date(now).toISOString(), low: Math.max(5, Math.round(low - late)), high: Math.max(15, Math.round(high - late)), hint: 'a loose guess', lanes: open.slice(0, 5).map(l => ({id: l.id, name: brief(l.short ?? l.name, 3).replace(/ …$/, ''), since: l.start, late: now - Date.parse(l.start) < 90 * 60000 || undefined}))}
 }
 export function draft(r, {kind, title} = {}) {
@@ -105,7 +106,7 @@ export function draft(r, {kind, title} = {}) {
     // The worst thing that is open comes right before the road: it is what could still change the plan.
     if (last) { const heavy = i => ({fail: 0, risk: 0, ask: 0, unknown: 1}[i.kind] ?? 2), items = [...last.b.items].sort((x, y) => heavy(x) - heavy(y)).slice(0, 3).map(i => ({text: brief(i.text, 12), kind: i.kind ?? 'unknown'})); add({from: last.b.id, type: 'list', items, say: say(last.b.title ?? 'What is still open', 8)}) }
     if (a) add({type: 'road', ...a, next: (o.left ?? []).filter(l => ['next', 'maybe'].includes(l.state)).slice(0, 3).map(l => short(l.text)), say: [{finishing: '*Finishing up*.', building: '*Still building*, not finishing up.', starting: '*Just started*.', waiting: '*Waiting for you*.'}[o.phase ?? pulse.pace?.phase] ?? 'Work goes on, *at a steady pace*.', ...say(o.why, 13)]})
-    if (o.options) { const p = o.options, opt = []
+    if (o.options && !done) { const p = o.options, opt = []
       if (p.run) opt.push({title: 'Let it run', line: brief(p.run.get, 11), pick: o.advice === 'run' || undefined})
       if (p.box) opt.push({title: `Give it ${p.box.minutes >= 90 ? Math.round(p.box.minutes / 30) / 2 + ' hours' : p.box.minutes + ' minutes'}`, line: brief(p.box.get, 11), pick: o.advice === 'box' || undefined})
       if (p.wrap) opt.push({title: 'Wrap up now', line: brief(p.wrap.get, 11), pick: o.advice === 'wrap' || undefined})
@@ -137,7 +138,11 @@ export function gather(film, folder, r, known = {}) {
   for (const id of new Set(uses.map(u => u.id))) {
     const m = r?.media[id], path = m?.path ?? [isAbsolute(id) ? id : null, join(folder, id), r && join(r.run, id)].filter(Boolean).find(existsSync), there = path && existsSync(path) ? statSync(path) : null, seen = there && {bytes: there.size, at: Math.round(there.mtimeMs)}
     // What is known about a file holds until the file changes. When the run has moved away, the copy in this folder is enough.
-    const old = known[id]; if (old && within(folder, old.file ?? '') && (old.wave || !heard.has(id)) && (!seen || (old.bytes === seen.bytes && old.at === seen.at))) { table[id] = {...old, ...(m?.caption ? {caption: m.caption} : {})}; continue }
+    const old = known[id]; if (old && within(folder, old.file ?? '') && (old.wave || !heard.has(id)) && (!seen || (old.bytes === seen.bytes && old.at === seen.at))) {
+      // A copy that somebody edited here stays in use, and it may have another size or length now.
+      const own = join(folder, old.file); let now = {}; if (old.copy && stamp(own) !== old.copy) { try { now = probe(own) } catch { wrong.push(`${id}: ${old.file} was changed and cannot be read any more`); continue } if (old.wave) now.wave = shape(own, now.sec) }
+      table[id] = {...old, ...now, ...(m?.caption ? {caption: m.caption} : {})}; continue
+    }
     if (!seen) { wrong.push(`no picture, clip or sound "${id}"${r ? ' in the run: python3 live/vault.py lists them' : ''}`); continue }
     let info; try { info = probe(path) } catch { wrong.push(`${id}: cannot be read`); continue }
     const here = within(folder, path), odd = info.kind === 'image' && (!/\.(png|jpe?g|webp|avif)$/i.test(path) || info.w > 4096 || info.h > 8192), kept = here && !odd, name = m ? id : createHash('sha1').update(resolve(path)).digest('hex').slice(0, 8) + '-' + basename(path, extname(path)).replace(/[^\w-]+/g, '-').slice(0, 40), end = odd ? '.png' : extname(path).toLowerCase()

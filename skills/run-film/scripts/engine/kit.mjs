@@ -107,16 +107,16 @@ export function makeKit(ctx, T, media, frame) {
   // Draws fitted words; y is the top. They come in one after the other; since: seconds after the first one starts.
   g.words = (f, x, y, {since = 9, align = 'center', fill = T.paper, accent = fill === T.paper ? T.glow : T.accent, edge = true, a = 1, stagger = .05} = {}) => {
     g.font(f.role, f.size); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.lineJoin = 'round'
-    let n = 0
+    let n = 0; const all = ctx.globalAlpha  // words fade with what they stand on
     f.rows.forEach((r, i) => {
       let px = align === 'center' ? x - f.sizes[i] / 2 : align === 'right' ? x - f.sizes[i] : x; const py = y + f.size * (.78 + i * f.lead)
       for (const w of r) {
         const k = out(part(since, n * stagger, n * stagger + .26)); n++
-        if (k > 0) { ctx.globalAlpha = k * a; const yy = py + (1 - k) * f.size * .35; if (edge) { ctx.strokeStyle = alpha(T.ink, .6); ctx.lineWidth = f.size * .09; ctx.strokeText(w.s, px, yy) } ctx.fillStyle = w.hot ? accent : fill; ctx.fillText(w.s, px, yy) }
+        if (k > 0) { ctx.globalAlpha = all * k * a; const yy = py + (1 - k) * f.size * .35; if (edge) { ctx.strokeStyle = alpha(T.ink, .6); ctx.lineWidth = f.size * .09; ctx.strokeText(w.s, px, yy) } ctx.fillStyle = w.hot ? accent : fill; ctx.fillText(w.s, px, yy) }
         px += w.w + f.space
       }
     })
-    ctx.globalAlpha = 1
+    ctx.globalAlpha = all
   }
   g.pill = (text, x, y, {size = 48, fill = T.accent, colour = T.onAccent, align = 'left', a = 1, max = 900} = {}) => {
     let w = g.width(text, size); if (w > max) { size *= max / w; w = max } const h = size * 1.55, full = w + size * 1.1, left = align === 'left' ? x : align === 'right' ? x - full : x - full / 2

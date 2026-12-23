@@ -73,11 +73,11 @@ export function chrome() {
 }
 // A browser without a window, with a profile of its own that is deleted afterwards. The names of other machines lead it nowhere.
 export function browse(url, onEnd) {
-  const profile = mkdtempSync(join(tmpdir(), 'run-film-')), bin = chrome()
+  const bin = chrome(), profile = mkdtempSync(join(tmpdir(), 'run-film-'))
   const child = spawn(bin, ['--headless', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--metrics-recording-only', '--mute-audio', '--hide-scrollbars', '--window-size=640,360', '--disable-features=Translate,MediaRouter,OptimizationHints', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     ...(platform() === 'linux' ? ['--disable-dev-shm-usage', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])] : []), '--remote-debugging-port=0', url], {stdio: ['ignore', 'ignore', 'pipe']})
   let err = ''; child.stderr.on('data', d => { err = (err + d).slice(-4000) })
   let gone = false; const free = hold(() => { child.kill('SIGKILL'); clean() }), clean = () => { free(); try { rmSync(profile, {recursive: true, force: true, maxRetries: 8, retryDelay: 150}) } catch { /* the system clears its own temporary folder */ } }
   child.on('error', e => onEnd?.(`${bin}: ${e.message}`)); child.on('close', code => { clean(); if (!gone) onEnd?.(`the browser stopped (${code}): ${err.split('\n').filter(l => /error|fatal|denied/i.test(l)).slice(-3).join(' | ')}`) })
-  return {close: () => new Promise(done => { gone = true; if (child.exitCode !== null) return done(); child.once('close', done); child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 3000).unref() })}
+  return {close: () => new Promise(done => { gone = true; if (child.exitCode !== null || child.signalCode !== null) return done(); child.once('close', done); child.kill('SIGTERM'); setTimeout(() => child.kill('SIGKILL'), 3000).unref() })}
 }

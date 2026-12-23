@@ -27,7 +27,8 @@ async function session({folder, film, plan, scale = 1, quality = .95, workers = 
   const server = createServer(async (req, res) => {
     // Only the page that this server handed out may talk to it: no other name for this machine, and no other site open in a browser.
     const own = `127.0.0.1:${server.address().port}`; if (req.headers.host !== own || (req.method === 'POST' && req.headers.origin !== 'http://' + own)) { res.writeHead(403); return res.end() }
-    last = Date.now(); const url = new URL(req.url, 'http://x'), path = decodeURIComponent(url.pathname), w = url.searchParams.get('w') ?? '0', give = (type, data, code = 200) => { res.writeHead(code, {'content-type': type, 'cache-control': 'no-store', 'content-security-policy': RULES}); res.end(data) }
+    let url, path; try { url = new URL(req.url, 'http://x'); path = decodeURIComponent(url.pathname) } catch { res.writeHead(400); return res.end() }
+    last = Date.now(); const w = url.searchParams.get('w') ?? '0', give = (type, data, code = 200) => { res.writeHead(code, {'content-type': type, 'cache-control': 'no-store', 'content-security-policy': RULES}); res.end(data) }
     try {
       if (path === '/') return give('text/html; charset=utf-8', PAGE)
       if (path === '/film.json') return give('application/json', JSON.stringify({film, plan, scale, quality}))

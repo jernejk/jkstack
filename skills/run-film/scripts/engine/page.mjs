@@ -23,11 +23,13 @@ function hear(c, text, x, y) {
 }
 const note = n => { if (said.length) (told.get(n) ?? told.set(n, new Set()).get(n)).add(said.map(p => p.text).join('')); said = []; had = new Map() }
 
+const place = file => '/film/' + file.split('/').map(encodeURIComponent).join('/')  // a name may hold a % or a #
+
 async function main() {
-  const {film, plan, scale, quality} = await json('/film.json'), own = film.own ? await import('/film/' + film.own) : {}
+  const {film, plan, scale, quality} = await json('/film.json'), own = film.own ? await import(place(film.own)) : {}
   const LATIN = 'U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD', EXT = 'U+0100-0130,U+0132-0151,U+0154-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF'
   const faces = [['Film', '/assets/fonts/bricolage-grotesque.woff2', {weight: '200 800', unicodeRange: LATIN}], ['Film', '/assets/fonts/bricolage-grotesque-ext.woff2', {weight: '200 800', unicodeRange: EXT}], ['FilmCode', '/assets/fonts/jetbrains-mono.woff2', {weight: '100 800'}],
-    ...(film.look?.faces ?? []).map(f => [f.name, '/film/' + f.file, f.with ?? {}])]
+    ...(film.look?.faces ?? []).map(f => [f.name, place(f.file), f.with ?? {}])]
   for (const [name, url, more] of faces) document.fonts.add(await new FontFace(name, `url(${url})`, more).load())
 
   const canvas = new OffscreenCanvas(Math.round(W * scale), Math.round(H * scale)), ctx = canvas.getContext('2d', {alpha: false, willReadFrequently: true}); ctx.imageSmoothingQuality = 'high'
@@ -37,7 +39,7 @@ async function main() {
     const m = media[id]; if (!m) throw new Error(`no media "${id}"`)
     const n = m.kind === 'video' ? Math.max(0, Math.min(m.count - 1, Math.floor(seconds * m.fps + 1e-4))) : 0, key = id + '/' + n
     if (kept.has(key)) { const job = kept.get(key); kept.delete(key); kept.set(key, job); return job }
-    const job = fetch(m.kind === 'video' ? `/clip/${encodeURIComponent(id)}/${n}?w=${me}` : '/film/' + m.file).then(async r => { if (!r.ok) throw new Error(`${id}: ${await r.text()}`); return createImageBitmap(await r.blob()) })
+    const job = fetch(m.kind === 'video' ? `/clip/${encodeURIComponent(id)}/${n}?w=${me}` : place(m.file)).then(async r => { if (!r.ok) throw new Error(`${id}: ${await r.text()}`); return createImageBitmap(await r.blob()) })
     kept.set(key, job); while (kept.size > 26) { const [old, b] = kept.entries().next().value; kept.delete(old); b.then(x => x.close(), () => {}) }
     return job
   }
