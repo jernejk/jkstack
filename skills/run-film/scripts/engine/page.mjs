@@ -2,7 +2,7 @@
 // so several browsers can each draw a stretch of the same film.
 import {makeKit, theme, hues, W, H, alpha} from '/engine/kit.mjs'
 import * as shared from '/engine/scenes.mjs'
-import {ref, mediaOf, DRAWN} from '/engine/plan.mjs'
+import {mainOf, mediaOf, DRAWN} from '/engine/plan.mjs'
 
 const me = new URLSearchParams(location.search).get('w') ?? '0'
 const json = async url => { const r = await fetch(url); if (!r.ok) throw new Error(url + ': ' + await r.text()); return r.json() }
@@ -27,9 +27,9 @@ async function main() {
     kept.set(key, job); while (kept.size > 26) { const [old, b] = kept.entries().next().value; kept.delete(old); b.then(x => x.close(), () => {}) }
     return job
   }
-  const seeable = r => r && ['image', 'video'].includes(media[r.id]?.kind), main = [ref(film.hero), ...film.scenes.filter(s => !s.off).flatMap(mediaOf)].find(seeable), look = {...film.look}
+  const seeable = r => r && ['image', 'video'].includes(media[r.id]?.kind), main = mainOf(film), look = {...film.look}
   let seen; if (main) seen = hues(await frame(main.id, main.from ?? (media[main.id].kind === 'video' ? media[main.id].count / media[main.id].fps / 2 : 0)))
-  const T = theme(look, seen), g = makeKit(ctx, T, media, frame); g.main = main && {...main, zoom: undefined, focus: undefined}; g.zone = film.zone ?? 0; g.dated = !!film.asOf
+  const T = theme(look, seen), g = makeKit(ctx, T, media, frame); g.main = main; g.zone = film.zone ?? 0; g.dated = !!film.asOf
   const kinds = {...shared, ...own}, scenes = plan.scenes
   for (const s of scenes) { const first = mediaOf(s).find(seeable); s.clocked = !!s.when && !film.asOf; s.footage = !DRAWN.has(s.type) && s.type !== 'pair' && !!first && g.shape(first) === 'full' }
 

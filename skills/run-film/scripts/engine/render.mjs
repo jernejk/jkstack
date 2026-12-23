@@ -4,10 +4,10 @@ import {createHash} from 'node:crypto'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {spawn} from 'node:child_process'
-import {createReadStream, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
+import {createReadStream, mkdirSync, statSync, writeFileSync} from 'node:fs'
 import {availableParallelism} from 'node:os'
 import {dirname, extname, join} from 'node:path'
-import {AAC, ASSETS, browse, ENGINE, ff, FFMPEG, FFPROBE, hold, modules, Stop, whole, within} from './tools.mjs'
+import {AAC, ASSETS, browse, ENGINE, ff, FFMPEG, FFPROBE, hold, modules, sources, Stop, whole, within} from './tools.mjs'
 import {Reel} from './reel.mjs'
 import {mediaOf} from './plan.mjs'
 
@@ -18,7 +18,7 @@ const RULES = "default-src 'none'; script-src 'self'; connect-src 'self'; font-s
 
 // jobs: {total, take(worker) -> job or null, frame(n, jpeg), board(jpeg)}
 async function session({folder, film, plan, scale = 1, quality = .95, workers = 1}, jobs) {
-  const reels = new Map(), roots = {'/engine/': ENGINE, '/assets/': ASSETS, '/film/': folder}, report = {small: []}; let settle, last = Date.now(), done = 0, look
+  const reels = new Map(), roots = {'/engine/': ENGINE, '/assets/': ASSETS, '/film/': folder}, report = {small: []}, refused = new Set(); let settle, last = Date.now(), done = 0, look
   const ended = new Promise((yes, no) => { settle = {yes, no} }), fail = text => settle.no(new Error(text))
   // Out of the film's folder come the files that the film names and, when it has scenes of its own, the modules in that folder.
   const named = new Set([...[...Object.values(film.media ?? {}), ...(film.look?.faces ?? [])].map(f => within(folder, f.file ?? '')), ...(film.own ? modules(folder) : [])])
@@ -33,7 +33,7 @@ async function session({folder, film, plan, scale = 1, quality = .95, workers = 
       if (path === '/film.json') return give('application/json', JSON.stringify({film, plan, scale, quality}))
       if (path === '/next') { const job = await jobs.take(w); return give('application/json', JSON.stringify(job ?? {done: true})) }
       if (path === '/ready') { look ??= JSON.parse(String(await body(req))); return give('text/plain', 'ok') }
-      if (path === '/error') { const text = String(await body(req)); give('text/plain', 'ok'); return fail(text) }
+      if (path === '/error') { const text = String(await body(req)); give('text/plain', 'ok'); return fail(text + (refused.size ? `\nNot handed out: ${[...refused].join(', ')}. A scene of your own can load the modules in the folder of the film, but none from node_modules or outside of it, and the files that film.json names.` : '')) }
       if (path === '/done') { report.small.push(...JSON.parse(String(await body(req))).small); give('text/plain', 'ok'); if (++done === workers) settle.yes(); return }
       if (path === '/board') { await jobs.board(await body(req)); return give('text/plain', 'ok') }
       if (path.startsWith('/frame/')) { await jobs.frame(Number(path.slice(7)), await body(req)); return give('text/plain', 'ok') }
@@ -42,7 +42,7 @@ async function session({folder, film, plan, scale = 1, quality = .95, workers = 
         if (!reels.has(key)) reels.set(key, new Reel(within(folder, m.file), m))
         return give('image/jpeg', await reels.get(key).frame(n))
       }
-      const file = allowed(path); if (!file) return give('text/plain', path.startsWith('/film/') ? `${path.slice(6)}: not a file that this film names` : 'no such file: ' + path, 404)
+      const file = allowed(path); if (!file && path.startsWith('/film/')) refused.add(path.slice(6)); if (!file) return give('text/plain', path.startsWith('/film/') ? `${path.slice(6)}: not a file that this film names` : 'no such file: ' + path, 404)
       res.writeHead(200, {'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'cache-control': 'no-store'}); createReadStream(file).pipe(res)
     } catch (e) { if (!res.headersSent) give('text/plain', e.message, 500); if (path.startsWith('/frame') || path === '/board' || path === '/next') fail(e.message) }
   })
@@ -65,7 +65,7 @@ export async function board(set, file, {cols = 4} = {}) {
   return {file, cells: cells.length, ...report}
 }
 // A print of all that is drawn. It lies in the finished film, so that a new mix can tell whether the pictures still are those of film.json.
-export const drawn = ({folder, film, plan}) => createHash('sha1').update(JSON.stringify([film.look, film.hero, film.asOf, film.run, film.zone, film.fade, film.own && modules(folder).map(f => readFileSync(f, 'utf8')), [...new Set(plan.scenes.flatMap(mediaOf).map(m => m.id))].map(id => [id, film.media[id]?.bytes, film.media[id]?.at]), plan.scenes.map(({sounds, hear, hearAt, duck, quiet, ...s}) => s)])).digest('hex').slice(0, 12)
+export const drawn = ({folder, film, plan}) => createHash('sha1').update(JSON.stringify([film.look, film.hero, film.asOf, film.run, film.zone, film.fade, film.own && [film.own, sources(folder)], [...new Set(plan.scenes.flatMap(mediaOf).map(m => m.id))].map(id => [id, film.media[id]?.bytes, film.media[id]?.at]), plan.scenes.map(({sounds, hear, hearAt, duck, quiet, ...s}) => s)])).digest('hex').slice(0, 12)
 function encoder(out, {fps, crf, preset, audio, title, print, height}) {
   const a = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-i', 'pipe:0', ...(audio ? ['-i', audio, '-map', '0:v', '-map', '1:a', ...AAC] : [])]
   // The colour tags have to sit on the pictures themselves, or players guess from the JPEGs.

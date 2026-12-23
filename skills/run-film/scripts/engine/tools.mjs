@@ -33,6 +33,8 @@ export function modules(folder) {
   const walk = dir => readdirSync(dir, {withFileTypes: true}).flatMap(e => e.isDirectory() ? e.name === 'node_modules' ? [] : walk(join(dir, e.name)) : /\.m?js$/.test(e.name) ? [within(folder, join(dir, e.name))] : [])
   return [...new Set(walk(resolve(folder)))].filter(f => f && /\.m?js$/.test(f))
 }
+// Each with its name in the folder and its text: the checks read them, and the print of a film holds them.
+export const sources = folder => modules(folder).map(f => [relative(realpathSync(folder), f), readFileSync(f, 'utf8')])
 
 export function args(argv) {
   const o = {_: []}

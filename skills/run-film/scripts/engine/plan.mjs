@@ -22,6 +22,10 @@ const refs = v => list(v).map(ref)
 export const mediaOf = s => [...refs(s.media), ...(s.type === 'code' ? [] : [ref(s.before), ref(s.after)]), ref(s.left), ref(s.right), ref(s.back), ...refs(s.frames?.map(f => f.media)), ...refs(s.options?.map(f => f.media)),
   ...refs(s.items?.map(f => f.media)), ...(s.pairs ?? []).flatMap(p => [ref(p.before), ref(p.after)])].filter(r => r?.id)
 
+// The picture that gives a film its colours and its backdrop: the hero, or else the first one that a scene shows. An "open" or "end" without
+// a picture of its own has this one.
+export const mainOf = film => { const r = [ref(film.hero), ...(film.scenes ?? []).filter(s => !s.off).flatMap(mediaOf)].find(r => r && (!film.media || ['image', 'video'].includes(film.media[r.id]?.kind))); return r && {...r, zoom: undefined, focus: undefined} }
+
 // Beats to seconds. The grid is a list of [beat, second]: between two of them the beats are even, so a song that drifts still fits.
 export function clock(music) {
   const at = music?.grid?.length > 1 ? music.grid : [[0, music?.start ?? 0], [1, (music?.start ?? 0) + (music?.beat ?? .5)]]
@@ -88,6 +92,7 @@ export function plan(film, music) {
     const s = {...given, n: i + 1, say: list(given.say), asked: typeof given.asked === 'string' ? {text: given.asked} : given.asked}, name = `scene ${i + 1} (${s.type})`
     const missing = WANTS[s.type]?.(s); if (missing) { wrong.push(`${name} ${missing}`); continue }
     if (!TIMES[s.type] && !film.own) { wrong.push(`${name}: no such type. Use ${Object.keys(SCENES).join(', ')}`); continue }
+    if (['open', 'end'].includes(s.type) && !list(s.media).length) s.media = mainOf(film)
     // A clip that never moves on, or a scene without length, has no end.
     const odd = [...['seconds', 'beats'].filter(k => s[k] !== undefined && !(s[k] > 0)).map(k => `"${k}" has to be more than 0`), ...[...mediaOf(s), ...(s.hear && s.hear !== true ? [ref(s.hear)] : [])].flatMap(m => [
       m.rate !== undefined && !(m.rate >= .1 && m.rate <= 8) && `"rate" of ${m.id} is its speed, from 0.1 to 8`, ...['from', 'stop'].map(k => m[k] !== undefined && !(m[k] >= 0) && `"${k}" of ${m.id} is a second of the clip`), m.stop < (m.from ?? 0) && `${m.id} stops before it starts`]).filter(Boolean)]

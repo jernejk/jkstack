@@ -1,10 +1,11 @@
 // What a viewer, a phone or a platform would stumble over. Before the render: the words, the facts and what must stay private.
 // After it: the file itself. Every line starts with "ok" or "LOOK"; a LOOK is a question to answer, not always a fault.
-import {closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync} from 'node:fs'
+import {closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {join, relative, resolve} from 'node:path'
-import {ff, modules, Stop} from './tools.mjs'
+import {resolve} from 'node:path'
+import {ff, sources, Stop} from './tools.mjs'
 import {DRAWN, mediaOf, words} from './plan.mjs'
+import {ahead} from './draft.mjs'
 
 const list = v => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]
 // Stars and line breaks are for the eye: "Blue *Fox*" is the same two words.
@@ -33,7 +34,17 @@ function strings(film, s) {
 // The numbers that the record states. Time stamps and ids hold digits too, but they state nothing; a stamp only vouches for its own minute.
 const STAMP = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, IDS = /https?:\S+|\b[0-9a-f]{8}-[0-9a-f-]{27}\b|\b(?=\d*[a-f])(?=[a-f]*\d)[0-9a-f]{7,40}\b|\b\d{4}-\d{2}-\d{2}\b/gi
 const CLOCK = /(?<![\d:])(\d{1,2}):([0-5]\d)(?::\d{2})?(?:\s?([ap])\.?m\b\.?)?(?![\d:])/gi
-const digits = t => [...bare(t).replace(CLOCK, ' ').matchAll(/(?<!\w)\d[\d,]*(?:\.\d+)?/g)].flatMap(m => m[0].replace(/,(?=\d{3}(?!\d))/g, '').split(',')).filter(Boolean).map(Number)
+// The numbers of a text. "2 million" is 2000000, give or take what its last digit leaves open, and "17 h 42 min" is 1062 minutes. A plain 1 or 2
+// is a word like any other (small); with a unit it measures something.
+const GREAT = {hundred: 1e2, thousand: 1e3, k: 1e3, million: 1e6, M: 1e6, billion: 1e9, bn: 1e9}, LONG = /(\d+)\s?h(?:ours?|rs?)?\s(\d{1,2})\s?m(?:in(?:ute)?s?)?\b/gi
+const UNIT = /^\s?(?:[%×°€$]|(?:x|times|percent|[mµn]?s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|weeks?|[kKMGT]?i?B|fps|px)\b)/, small = (v, unit) => !unit && Number.isInteger(v) && Math.abs(v) < 3
+function numbers(t) {
+  const text = bare(t).replace(CLOCK, ' ').replace(LONG, (_, h, m) => `${h * 60 + +m} min`)
+  return [...text.matchAll(/(?<!\w)\d[\d,]*(?:\.\d+)?/g)].flatMap(m => {
+    const rest = text.slice(m.index + m[0].length), great = rest.match(/^\s?(hundred|thousand|million|billion|bn|k|M)\b/), times = GREAT[great?.[1]] ?? 1
+    return m[0].replace(/,(?=\d{3}(?!\d))/g, '').split(',').filter(Boolean).map(d => ({d: Number(d) * times, text: d + (great?.[0] ?? ''), half: great ? times / 2 / 10 ** (d.split('.')[1]?.length ?? 0) : 0, small: small(Number(d) * times, UNIT.test(rest)), before: text.slice(0, m.index)}))
+  })
+}
 const clocks = t => [...bare(t).matchAll(CLOCK)].map(([text, h, m, half]) => ({text, at: (half ? [h % 12 + (/p/i.test(half) ? 12 : 0)] : +h <= 12 ? [h % 12, h % 12 + 12] : [+h]).map(q => q * 60 + +m)}))
 function stated(r, zone) {
   const known = new Set(), minutes = new Set()
@@ -44,22 +55,24 @@ function stated(r, zone) {
     if (v && typeof v === 'object') return Object.values(v).forEach(walk)
     if (typeof v !== 'string') return
     for (const [d] of v.matchAll(STAMP)) { const t = new Date(/Z$|T.*[+-]\d{2}:?\d{2}$/.test(d) ? Date.parse(d) + zone * 60000 : Date.parse(d + 'Z')); minutes.add(t.getUTCHours() * 60 + t.getUTCMinutes()) }
-    const text = v.replace(STAMP, ' ').replace(IDS, ' '); digits(text).forEach(count); clocks(text).forEach(c => c.at.forEach(q => minutes.add(q)))
+    const text = v.replace(STAMP, ' ').replace(IDS, ' '); for (const q of numbers(text)) count(q.d); clocks(text).forEach(c => c.at.forEach(q => minutes.add(q)))
   }
-  walk([r.front, r.pulse, r.events.events?.map(e => [e.title, e.summary, e.why, e.detail]), r.events.chapters])
+  const {beat, ...pulse} = r.pulse  // how many lines each ten minutes had: any small number is among them, and none means anything
+  walk([r.front, pulse, r.events.events?.map(e => [e.title, e.summary, e.why, e.detail]), r.events.chapters])
   const {run, lanes, asOf} = r.pulse; if (run?.start) lasted(run.start, run.end ?? asOf ?? run.last); for (const l of lanes ?? []) lasted(l.start, l.end ?? asOf)
   return {known, minutes}
 }
 // Numbers that are drawn and not written: bars, boxes and the points of a line.
-const drawn = s => (s.type === 'count' ? s.items.flatMap(i => [i.from, i.to, i.of].map(v => [v, i.label])) : s.type === 'trend' ? [...s.points.map(p => [p.y, p.label ?? p.x]), [s.target?.y, s.target?.label]] : []).filter(([v]) => typeof v === 'number')
-// Nobody takes the number in these for a finding: "Version 3", a file, an address, the time over a message. Nor those in lines of code.
-const FREE = /^(labels|frames\.label|file|url|when|until|nowText|asked(\..*)?)$/, LINES = /^(before|after)$/
+const drawn = s => (s.type === 'count' ? s.items.flatMap(i => [i.from, i.to, i.of].map(v => [v, i.label, i.unit])) : s.type === 'trend' ? [...s.points.map(p => [p.y, p.label ?? p.x, s.unit]), [s.target?.y, s.target?.label, s.unit]] : []).filter(([v]) => typeof v === 'number')
+// Nobody takes the number in these for a finding: a file, an address, the time over a message, lines of code, and "Version 3" on a label.
+const FREE = /^(file|url|when|until|nowText|asked(\..*)?)$/, LINES = /^(before|after)$/, LABEL = /^(labels|frames\.label)$/
+const NAMED = /\b(?:version|ver|v|round|day|week|part|step|level|stage|phase|build|beta|alpha|rc|try|take|draft|attempt|idea|option|variant|model|no|nr|number|page|scene|sketch|design|prototype|iteration|release)[\s.#-]*$/i
 function unproven(film, r, scenes) {
   const {known, minutes} = stated(r ?? {front: {}, pulse: {}, events: {}}, film.zone ?? 0), odd = new Set()
   for (const [s, all] of scenes) {
-    for (const [v, name] of drawn(s)) if (Math.abs(v) > 2 && !known.has(v)) odd.add(`scene ${s.n}: ${v}${name ? ` for "${name}"` : ''}`)
+    for (const [v, name, unit] of drawn(s)) if (!small(v, unit) && !known.has(v)) odd.add(`scene ${s.n}: ${v}${name ? ` for "${name}"` : ''}`)
     for (const [way, text] of all) if (!FREE.test(way) && !(s.type === 'code' && LINES.test(way)) && !text.replace(STAMP, '').match(/^$/)) {
-      for (const d of digits(text)) if (d > 2 && !known.has(d)) odd.add(`scene ${s.n}: ${d} in "${text}"`)
+      for (const q of numbers(text)) if (!q.small && !(LABEL.test(way) && NAMED.test(q.before)) && !known.has(q.d) && !(q.half && [...known].some(v => Math.abs(v - q.d) <= q.half))) odd.add(`scene ${s.n}: ${q.text} in "${text}"`)
       for (const c of clocks(text)) if (!c.at.some(q => minutes.has(q))) odd.add(`scene ${s.n}: ${c.text} in "${text}"`)
     }
   }
@@ -80,13 +93,16 @@ function misquoted(s, said) {
 const SECRET = [[/[\w.+-]+@[\w-]+\.[\w.]+/, 'an e-mail address'], [/(?:\/Users\/|\/home\/|C:\\Users\\)\w+/, 'a path on somebody\'s machine'], [/\b(?:sk|pk|ghp|gho|xox[abp]|AKIA|AIza)[-_]?[A-Za-z0-9]{12,}/, 'something that looks like a key'], [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i, 'an internal id'], [/\b[\w-]+\.ts\.net\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b|\blocalhost\b|\b127\.0\.0\.1\b/, 'an address inside a private network'], [/(?:\+\d{2}|\b0)[\d ]{8,13}\b/, 'a phone number']]
 // A private word counts from the start of a word on, so "Fox" is found in "FoxCorp", "fox's" and "loadFoxCorp"; one of up to three letters has
 // to stand alone. The words of a name may be joined in any way: "Blue Fox" is also "blue-fox" and "BlueFox".
+// Both are compared as the eye reads them: a letter and its accent are one character, and what cannot be seen is gone. A link counts decoded, too.
+const eye = t => bare(String(t).normalize('NFKC').replace(/[\u00ad\u034f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/g, '')), link = t => { try { const d = decodeURIComponent(t); return d === t ? t : `${t} ${d}` } catch { return t } }
 const HUMP = '(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll})', edge = c => /\p{L}/u.test(c) ? `(?:(?<!\\p{L})|(?!\\p{L})|${HUMP})` : /\p{N}/u.test(c) ? '(?:(?<!\\p{N})|(?!\\p{N}))' : ''
-const either = c => c.toLowerCase() === c.toUpperCase() ? c.replace(/[\^$.*+?()[\]{}|\/]/, '\\$&') : `[${c.toLowerCase()}${c.toUpperCase()}]`
-const finder = word => { const w = bare(word).trim(), split = w.split(/[\s_-]+/).filter(Boolean), parts = split.length ? split : [w], last = parts.at(-1); return new RegExp(edge([...parts[0]][0]) + parts.map(p => [...p].map(either).join('')).join('[^\\p{L}\\p{N}]*') + (w.length < 4 ? edge([...last].at(-1)) : ''), 'u') }
+// Every character is written as its number, so that none of them means something to the pattern: "ACME\Sam", "C++".
+const sign = c => `\\u{${c.codePointAt(0).toString(16)}}`, either = c => `(?:${[...new Set([c, c.toLowerCase(), c.toUpperCase()])].map(v => [...v].map(sign).join('')).join('|')})`
+const finder = word => { const w = eye(word).trim(), split = w.split(/[\s_-]+/).filter(Boolean), parts = split.length ? split : [w], last = parts.at(-1); return new RegExp(edge([...parts[0]][0]) + parts.map(p => [...p].map(either).join('')).join('[^\\p{L}\\p{N}]*') + (w.length < 4 ? edge([...last].at(-1)) : ''), 'u') }
 function private_(film, scenes, deny, folder) {
-  const look = [], lines = [['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, text]))].map(([where, text]) => [where, bare(text)])
+  const look = [], lines = [['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, text]))].map(([where, text]) => [where, eye(link(text))])
   // A scene of the film's own may hold its words in a module, or in one that this one loads. The points of a drawing look like phone numbers.
-  const code = film.own && folder ? modules(folder).map(f => [relative(realpathSync(folder), f), bare(readFileSync(f, 'utf8'))]) : []
+  const code = film.own && folder ? sources(folder).map(([name, text]) => [name, eye(text)]) : []
   for (const [re, what] of SECRET) { const at = [...lines, ...(what === 'a phone number' ? [] : code)].find(([, text]) => re.test(text)); if (at) look.push(`${at[0]} shows ${what}: "${at[1].match(re)[0]}"`) }
   const hits = deny.map(finder).map(re => [...lines, ...code].filter(([, text]) => re.test(text)).map(([where]) => where)).filter(at => at.length)
   if (hits.length) look.push(`${hits.length} word${hits.length > 1 ? 's' : ''} of your private list ${hits.length > 1 ? 'are' : 'is'} in ${[...new Set(hits.flat())].join(', ')}`)
@@ -96,9 +112,9 @@ function private_(film, scenes, deny, folder) {
 // knows what must stay out.
 export function denied(r, file) {
   if (file === true) throw new Stop('--words needs a file with one word or phrase per line')
-  const d = r?.config?.deny ?? {}, home = f => resolve(r?.run ?? '.', String(f).replace(/^~(?=$|[\\/])/, homedir())), gone = (who, f) => new Stop(`${who} names ${f}, which is not there. Nothing was made: without the list nobody knows what must stay out.`), RUN = '"deny" in live/keeper/config.json'
-  const read = (f, who) => { if (!existsSync(f) || !statSync(f).isFile()) throw gone(who, f); return readFileSync(f, 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) }
-  const names = list(d.wordsFromDirs).map(home).flatMap(f => { if (!existsSync(f)) throw gone(RUN, f); return readdirSync(f, {withFileTypes: true}).filter(e => e.isDirectory()).flatMap(e => e.name.match(/[A-Za-z]{4,}/g) ?? []) }).filter(w => !/^(group|holdings|trust|family|funds?|test|data)$/i.test(w))
+  const d = r?.config?.deny ?? {}, home = f => resolve(r?.run ?? '.', String(f).replace(/^~(?=$|[\\/])/, homedir())), gone = (who, f, why = 'is not there') => new Stop(`${who} names ${f}, which ${why}. Nothing was made: without the list nobody knows what must stay out.`), RUN = '"deny" in live/keeper/config.json'
+  const read = (f, who) => { if (!existsSync(f) || !statSync(f).isFile()) throw gone(who, f); let text; try { text = new TextDecoder('utf-8', {fatal: true}).decode(readFileSync(f)) } catch { throw gone(who, f, 'cannot be read as UTF-8 text') } return text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) }
+  const names = list(d.wordsFromDirs).map(home).flatMap(f => { if (!existsSync(f)) throw gone(RUN, f); return readdirSync(f, {withFileTypes: true}).filter(e => e.isDirectory()).flatMap(e => eye(e.name).match(/\p{L}{4,}/gu) ?? []) }).filter(w => !/^(group|holdings|trust|family|funds?|test|data)$/i.test(w))
   return [...new Set([...(file ? read(resolve(file), '--words') : []), ...(d.wordsFile ? read(home(d.wordsFile), RUN) : []), ...names, ...list(d.phrases)])].filter(w => bare(w).trim())
 }
 
@@ -109,7 +125,7 @@ export function words_(film, plan, r, {deny = [], folder} = {}) {
   if (plan.seconds > 95) look.push(`${plan.seconds.toFixed(0)} s is long. A minute is watched to the end; take the weakest scene out ("off": true).`); else ok.push(`${plan.scenes.length} scenes, ${plan.seconds.toFixed(1)} s`)
   const kinds = plan.scenes.map(s => s.type); kinds.forEach((k, i) => { if (i > 1 && k === kinds[i - 1] && k === kinds[i - 2] && DRAWN.has(k)) look.push(`scenes ${i - 1} to ${i + 1} are all "${k}": the eye gets tired`) })
   const shown = plan.scenes.flatMap(s => mediaOf(s).map(m => m.id)), often = [...new Set(shown)].filter(id => shown.filter(x => x === id).length > 3); if (often.length) look.push(`seen more than three times: ${often.join(', ')}. The vault may have other pictures.`)
-  const odd = unproven(film, r, scenes); if (!r) { if (odd.length) look.push(`no record stands behind this film, so nobody checked its numbers: ${odd.slice(0, 4).join('; ')}${odd.length > 4 ? ` and ${odd.length - 4} more` : ''}`) } else odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('every number is in the record')
+  const odd = unproven(film, r, scenes); if (!r) { if (odd.length) look.push(`no record stands behind this film, so nobody checked its numbers: ${odd.slice(0, 4).join('; ')}${odd.length > 4 ? ` and ${odd.length - 4} more` : ''}`) } else odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('the numbers are in the record (a plain 1 or 2 is not looked at)')
   const said = (r?.pulse.you ?? []).map(y => y.text).filter(t => plain(t)), quotes = plan.scenes.filter(s => s.asked)
   if (said.length) look.push(...quotes.map(s => misquoted(s, said)).filter(Boolean)); else if (quotes.length) look.push(`${r ? 'the record holds no messages' : 'no record stands behind this film'}, so nobody checked that these words were said: ${quotes.map(s => `scene ${s.n} "${s.asked.text}"`).join(', ')}`)
   const soft = new Set()
@@ -128,7 +144,8 @@ export function words_(film, plan, r, {deny = [], folder} = {}) {
   for (const s of plan.scenes) if (s.type === 'hunt' && s.suspects.length < 2) look.push(`scene ${s.n}: a hunt with one suspect is only a sentence. Draw how one thing led to the next with "flow", or say it in "words"`)
   if (soft.size) look.push(`less than 1100 pixels wide and yet fills the frame, so it looks soft: ${[...soft].join(', ')}. Use larger ones if the vault has them, or put "frame": "card" on the scene`)
   if (film.asOf) { const age = (Date.now() - Date.parse(film.asOf)) / 60000; age > 60 ? look.push(`the facts are ${(age / 60).toFixed(1)} hours old: "film.mjs refresh" brings the times up to date`) : ok.push(`the facts are ${age.toFixed(0)} minutes old`); if (!kinds.includes('road')) look.push('a film about a running job should say how long it may take: add a "road"')
-    for (const s of plan.scenes) if (s.type === 'road' && Math.abs(Date.parse(s.now) - Date.parse(film.asOf)) > 6e5) look.push(`scene ${s.n}: its range counts from another moment than the facts: "film.mjs refresh" takes both from the record`) }
+    for (const s of plan.scenes) if (s.type === 'road' && Math.abs(Date.parse(s.now) - Date.parse(film.asOf)) > 6e5) look.push(`scene ${s.n}: its range counts from another moment than the facts: "film.mjs refresh" takes both from the record`)
+    const a = r && ahead(r); for (const s of plan.scenes) if (a && s.type === 'road' && Math.abs(Date.parse(s.now) - Date.parse(a.now)) < 6e4 && (s.low !== a.low || s.high !== a.high)) look.push(`scene ${s.n}: it says ${s.low} to ${s.high} minutes, and the record says ${a.low} to ${a.high}`) }
   const leaks = private_(film, scenes, deny, folder); leaks.length ? look.push(...leaks) : ok.push('no e-mail address, private path or key' + (deny.length ? `, none of your ${deny.length} private words` : ''))
   return {ok, look}
 }
