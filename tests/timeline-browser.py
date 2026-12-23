@@ -39,6 +39,7 @@ def serve(page, html, feed, state=None):
 
 
 def open_page(browser, html, feed, width=1280, height=900, scheme="dark", mode=None, init="", clock=False, state=None, hash=""):
+    """mode is the view this browser remembers. Without one the page opens in Overview and this goes on to Live, or to Story for a finished run."""
     context = browser.new_context(viewport={"width": width, "height": height}, color_scheme=scheme)
     page = context.new_page()
     errors = []
@@ -53,7 +54,14 @@ def open_page(browser, html, feed, width=1280, height=900, scheme="dark", mode=N
     page.goto("https://timeline.test/" + hash)
     page.locator("#runTitle").filter(has_text=feed["run"]["title"]).wait_for(state="attached")
     page.wait_for_function("document.querySelector('.app .body')?.children.length > 0")
+    if not mode and not hash:
+        go_on(page, feed)
     return context, page, errors
+
+
+def go_on(page, feed=None):
+    assert page.locator('.app.m-overview [data-mv="overview"][aria-pressed="true"]').count() >= 1, "a run opens in Overview"
+    switch(page, "story" if (feed or {}).get("run", {}).get("done") else "live")
 
 
 def switch(page, mode):
@@ -166,6 +174,7 @@ def standalone(browser, work, feed):
         page.clock.install()
         page.goto(path.as_uri())
         page.locator("#feedText", has_text="Snapshot").wait_for(timeout=3000)
+        go_on(page)
         if width < 700:
             page.locator(".quick").click()
         assert page.locator(".pulse").bounding_box()["y"] >= page.locator(".ltabs").bounding_box()["y"] + 40
@@ -202,8 +211,10 @@ def capture(browser, html, feed, folder):
         page = context.new_page()
         serve(page, html, feed)
         page.goto("https://timeline.test/")
-        page.locator(".signal").wait_for()
         page.wait_for_timeout(2300)
+        go_on(page)
+        page.locator(".signal").wait_for()
+        page.wait_for_timeout(1500)
         page.locator(".signal").click()
         page.wait_for_timeout(2000)
         page.keyboard.press("Escape")
@@ -250,6 +261,7 @@ def stage_example(browser, work):
         el, press = page.locator, page.keyboard.press
         stage = el(".stage")
         page.set_default_timeout(5000)
+        go_on(page, feed)
         el(".m-story .stage-start:visible").first.click()
         assert ("Snapshot" if offline else "As of") in el(".st-time").inner_text()
         assert page.evaluate("document.activeElement.matches('.st-page')")
@@ -464,7 +476,7 @@ def main():
 
 
 def finished_import(browser, html, feed):
-    """A finished two-beat run with a snapshot: opens in Story, images and their full links, update text, cached-feed fallback."""
+    """A finished two-beat run with a snapshot: images and their full links, update text, cached-feed fallback."""
     now = datetime.now(timezone.utc)
     start = now - timedelta(hours=4)
     feed["run"].update(start=stamp(start), done=True)
@@ -484,7 +496,7 @@ def finished_import(browser, html, feed):
         for scheme in ("light", "dark"):
             state = {"malformed": False}
             context, page, errors = open_page(browser, html, feed, width, 1100, scheme, clock=True, state=state)
-            assert page.locator('.app.m-story [data-mv="story"][aria-pressed="true"]').count() >= 1, "a finished run opens in Story"
+            assert page.locator('.app.m-story [data-mv="story"][aria-pressed="true"]').count() >= 1
             page.wait_for_function("(() => { const i = document.querySelector('.film-s img'); return i && i.complete && i.naturalWidth > 0; })()")
             assert page.locator("#feed").is_visible() and "Finished" in page.locator("#feedText").inner_text()
             assert "12 of 12 rows match" in page.locator(".hcells").inner_text()
@@ -504,7 +516,7 @@ def finished_import(browser, html, feed):
             page.wait_for_function("document.querySelector('#feedText').textContent.includes('Last good copy')")
             assert page.locator('.list .row[data-ev="e002"]').count() == 1, "the last good story stays on screen"
             assert not errors, errors
-            print(f"PASS width={width} theme={scheme}: opens in Story, image and full link, folded gap, update draft, cached-feed fallback, no overflow or JS errors")
+            print(f"PASS width={width} theme={scheme}: Story, image and full link, folded gap, update draft, cached-feed fallback, no overflow or JS errors")
             context.close()
 
 
@@ -521,7 +533,9 @@ def finished_with_open_start(browser, html, feed):
          "title": "Build ships", "summary": "Last beat."}]
     feed["metrics"] = []
     context, page, errors = open_page(browser, html, feed, hash="#e2")
-    assert page.locator('[data-beat="e2"].open').count() == 1, "a #id link opens that beat"
+    assert "Build ships" in page.locator(".sheet").inner_text(), "a #id link opens that beat over the Overview"
+    page.keyboard.press("Escape")
+    go_on(page, feed)
     page.locator("#themeBtn").click()
     assert page.evaluate("document.documentElement.dataset.theme") == "light" and page.evaluate(f"localStorage.getItem('{STORE}theme')") == "light"
     page.locator('.tabs [data-id="lanes"]').click()
@@ -551,7 +565,7 @@ def busy_feed(browser, html, feed):
     feed["events"], feed["metrics"] = events, []
     times = {e["id"]: e["time"] for e in events}
     context, page, errors = open_page(browser, html, feed, 390, 900)
-    assert page.locator(".app.m-live").count() == 1, "a running run opens in Live"
+    assert page.locator(".app.m-live").count() == 1
     page.locator('[data-act="zoom"][data-z="3"]').click()
     xs = page.evaluate("[...document.querySelectorAll('.rib-s .dot')].map(d => [d.dataset.id, +d.dataset.x])")
     assert len(xs) > 200, len(xs)
@@ -604,7 +618,7 @@ def story_and_lanes(browser, html, feed):
     feed = story_feed(feed)
     for width in (390, 1280):
         context, page, errors = open_page(browser, html, feed, width)
-        assert page.locator(".app.m-live").count() == 1, "a running run opens in Live"
+        assert page.locator(".app.m-live").count() == 1
         assert page.locator("#t3Btn").get_attribute("href") == "t3code://threads/env-1/lead-thread"
         ask = page.locator(".askbar .ask")
         assert ask.locator(".t3").get_attribute("href") == "t3code://threads/env-1/lead-thread"
@@ -647,7 +661,7 @@ def story_and_lanes(browser, html, feed):
         switch(page, "live")
         assert page.evaluate(f"localStorage.getItem('{STORE}mode')") == "live", "the chosen mode is remembered"
         assert not errors, errors
-        print(f"PASS story and lanes at {width}: opens in Live, key beats, digest override, expand, lanes+models, choices, T3 links, withheld links, every mode")
+        print(f"PASS story and lanes at {width}: key beats, digest override, expand, lanes+models, choices, T3 links, withheld links, every mode")
         context.close()
 
 

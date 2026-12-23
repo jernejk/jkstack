@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Apply a story patch (JSON on stdin) to live/events.json, refresh spend, validate, install atomically.
+"""Apply a story patch (a JSON file, or JSON on stdin) to live/events.json, refresh spend, validate, install atomically.
 
-  python3 live/patch.py <<'EOF'
+  python3 live/patch.py --patch live/keeper/patch.json     # the patch file written with the Write tool; no heredoc
+  python3 live/patch.py < live/keeper/patch.json           # the same, on stdin
+
   {"events": [{"ref": "a", "time": "...", "lane": "sol", "kind": "start", ...}],
    "edit": {"e012": {"state": "done"}}, "headline": {"best": {"text": "...", "eventId": "@a"}}}
-  EOF
 
 Keys: events, edit, chapters, editChapters ({c4: {digest, keyBeats}}), metrics, lanes ({id: status}), addLanes,
 headline (merged; null deletes), run (merged), draft + fill (apply keeper/draft.json from collect.py, then fill/skip its beats).
@@ -211,10 +212,24 @@ def refresh_spend(data, cfg, now):
 
 
 def main():
+    args = sys.argv[1:]
+    if args and (args[0] != "--patch" or len(args) != 2):
+        raise SystemExit("usage: patch.py [--patch FILE]  (without --patch it reads the patch JSON on stdin)")
+    if args:
+        try:
+            raw = Path(args[1]).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SystemExit(f"--patch: cannot read {args[1]}: {exc.strerror}") from None
+    else:
+        raw = sys.stdin.read() if not sys.stdin.isatty() else ""
+    try:
+        patch = json.loads(raw) if raw.strip() else {}
+    except ValueError as exc:
+        raise SystemExit(f"patch is not valid JSON: {exc}") from None
+    if not isinstance(patch, dict):
+        raise SystemExit("a patch is a JSON object")
     cfg = validate.config()
     data = json.loads(FEED.read_text())
-    raw = sys.stdin.read() if not sys.stdin.isatty() else ""
-    patch = json.loads(raw) if raw.strip() else {}
     used_draft = bool(patch.get("draft"))
     draft_batch = None
     if used_draft:

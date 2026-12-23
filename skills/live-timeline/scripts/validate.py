@@ -9,7 +9,7 @@ import json
 import os
 import re
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from datetime import datetime
 from pathlib import Path
 
@@ -17,7 +17,7 @@ HERE = Path(__file__).resolve().parent
 TARGET = HERE / "events.json"
 CONFIG = HERE / "keeper" / "config.json"
 KINDS = {"start", "update", "success", "breakthrough", "fail", "blocked", "nudge", "decision", "review", "spend", "sealed",
-         "orchestrator"}
+         "jk", "orchestrator"}
 STATES = {"start": {"running", "done", "failed"}, "blocked": {"open", "cleared"}}
 BASE_BLOCKED = r"(^|/)private/|^/|^~|^file:|\.\./"
 GENERIC = {"the", "and", "pty", "ltd", "inc", "group", "holdings", "trust", "family", "fund", "funds", "test", "data"}
@@ -60,7 +60,7 @@ def _ok(value):
 
 
 def when(value):
-    t = datetime.fromisoformat(str(value))
+    t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))  # Python 3.9 and 3.10 do not read a Z
     if t.tzinfo is None:
         raise ValueError("no UTC offset")
     return t
@@ -186,7 +186,7 @@ def check(path, cfg=None):
             elif any(isinstance(x, dict) and (set(x) - {"label", "image"} or ("image" in x and not safe_image_path(x["image"]))) for x in c):
                 errors.append(f"{eid}: a choice is {{\"label\", \"image\"}} and its image path must stay in the reviewed preview directory")
         for link in e.get("links", []) or []:
-            if blocked.search(str(link.get("path", ""))):
+            if any(blocked.search(p) for p in (str(link.get("path", "")), unquote(unquote(str(link.get("path", "")))))):
                 errors.append(f"{eid}: link {link.get('path')!r} points somewhere the page must not show")
         images = e.get("images", [])
         if not isinstance(images, list):

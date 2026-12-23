@@ -33,7 +33,7 @@ for e in events:
         if not e.get(key):
             continue
         try:
-            at = datetime.fromisoformat(e[key])
+            at = datetime.fromisoformat(str(e[key]).replace("Z", "+00:00"))
             if at.tzinfo and (e["lane"] not in last or last[e["lane"]][0] < at):
                 last[e["lane"]] = (at, e["id"])
         except (TypeError, ValueError):

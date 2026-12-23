@@ -16,7 +16,7 @@ LIMIT = 6000
 
 
 def t(s):
-    return datetime.fromisoformat(s)
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
 def clip(text, n):

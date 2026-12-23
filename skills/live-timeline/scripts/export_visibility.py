@@ -32,7 +32,7 @@ def visible_events(data):
         cid = e.get("chapter")
         if not cid and chapters:
             # As in patch.py, a tie goes to the last appended chapter, early events to the first.
-            pos = bisect_right(starts, when, key=lambda entry: entry[0])
+            pos = bisect_right([entry[0] for entry in starts], when)
             cid = starts[pos - 1][2] if pos else next(iter(chapters))
         if public(chapters.get(cid, {})):
             visible.append((i, e, when, cid))

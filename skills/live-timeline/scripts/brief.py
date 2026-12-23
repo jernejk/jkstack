@@ -14,11 +14,11 @@ from pathlib import Path
 
 FEED = Path(__file__).resolve().parent / "events.json"
 MARK = {"start": "▶", "update": "·", "success": "✓", "breakthrough": "★", "fail": "✕", "blocked": "!", "nudge": "◆",
-        "decision": "⬢", "orchestrator": "⬢", "review": "△", "spend": "$", "sealed": "🔒"}
+        "jk": "◆", "decision": "⬢", "orchestrator": "⬢", "review": "△", "spend": "$", "sealed": "🔒"}
 
 
 def t(s):
-    return datetime.fromisoformat(s)
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
 def options(e):

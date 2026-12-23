@@ -1,0 +1,502 @@
+#!/usr/bin/env python3
+"""Record a run for 0 tokens: read the harness's own transcript, keep the signals, back up what was made.
+
+  python3 live/record.py                               # one pass over the sources in keeper/config.json
+  python3 live/record.py --source t3:<thread id>       # add a source first (claude:<session>, codex:<thread>)
+  python3 live/record.py --digest 9000                 # print what is new since the last told signal, for a model or for you
+  python3 live/record.py --again                       # read the sources from the start; backed-up files keep their ids
+
+Writes, all under live/:
+  keeper/signals.jsonl   one line per thing worth knowing; private
+  pulse.json             lanes, activity, the owner's messages, checks, commits and the loose range; the page reads this
+  vault/, media.json     backed-up pictures, clips and sound (vault.py)
+  events.json            with "record": {"feed": true}: lanes, messages and releases as plain events (feed.py)
+
+It reads messages, file paths and shell output. From shell output it keeps commit subjects, pull request links and pass/fail counts
+and drops the rest. It never opens connector results (mail, bank, calendar), and it changes nothing outside live/.
+"""
+import argparse
+import contextlib
+import json
+import os
+import re
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import feed  # noqa: E402
+import pace  # noqa: E402
+import readers  # noqa: E402
+import vault  # noqa: E402
+
+WORK = HERE.parent
+KEEPER = HERE / "keeper"
+CONFIG, STATE, SIGNALS, PULSE = KEEPER / "config.json", KEEPER / "record.json", KEEPER / "signals.jsonl", HERE / "pulse.json"
+EXT = "|".join(sorted(vault.KIND_OF, key=len, reverse=True))
+LINK = re.compile(r"!?\[([^\]\n]{0,200})\]\(<?([^)>\n]+?)>?(?:\s+\"[^\"]*\")?\)")
+BARE = re.compile(rf"(?<![\w/~.%-])((?:~|\.{{1,2}})?/?(?:[\w.@+-]+/)*[\w.@+%-]+\.(?:{EXT}))(?![\w/])", re.I)
+COMMIT = re.compile(r"^\[(?P<branch>[^\]\s]+)(?: \([^)]*\))? (?P<sha>[0-9a-f]{7,40})\] (?P<subject>.+)$", re.M)
+GIT_COMMIT = re.compile(r"\bgit\b(?:\s+-[Cc]\s+(?:\"[^\"]*\"|\S+))*\s+commit\b(?P<args>(?!-).*)", re.S)
+SUBJECT = [re.compile(x) for x in (r"-[a-z]*m\s*\"\$\(cat <<-?\s*['\"]?\w+['\"]?\s*\n(?P<s>[^\n]+)", r"-[a-z]*m\s*\"(?P<s>(?:[^\"\\\n]|\\.)+)", r"-[a-z]*m\s*'(?P<s>[^'\n]+)",
+                                    r"-F\s*-\s*<<-?\s*['\"]?\w+['\"]?[^\n]*\n(?P<s>[^\n]+)")]
+PULL = re.compile(r"https://[\w.-]+/[\w.-]+/[\w.-]+/(?:pull|merge_requests)/\d+")
+TESTY = re.compile(r"\b(test|tests|vitest|jest|pytest|playwright|mocha|ctest|xcodebuild|tsc|lint|check|verify|smoke)\b|--test\b", re.I)
+DEPLOY = re.compile(r"(?:^|[;&|(]\s*|-l?c ['\"]|\bnpx (?:--yes |-y )?|\bbunx |\bpnpm dlx )(surge(?=\s)|vercel|netlify deploy|wrangler (?:deploy|publish)|firebase deploy|fly deploy|gh release create"
+                    r"|npm publish|docker push|kubectl apply|terraform apply|az webapp|gh workflow run)\b(?![^;&|]*(?:--version|--help|\blist\b|\bwhoami\b|\bteardown\b|\bpull\b))")
+REPEAT = 600  # seconds in which the same news from one lane is told once
+REPORT = re.compile(r"(report|review|result|finding|summary|handover|story|verdict|notes|changelog|readme)[^/]*\.md$", re.I)
+KEEP = {"owner": 4000, "final": 2500, "say": 700, "ask": 500, "note": 160}
+
+
+def jload(path, default):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return default
+
+
+def jsave(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@contextlib.contextmanager
+def alone(wait=150):
+    """One writer at a time: a pass by hand and the watcher must not meet."""
+    path, until = KEEPER / "lock", time.time() + wait
+    KEEPER.mkdir(parents=True, exist_ok=True)
+    while True:
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            break
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - path.stat().st_mtime > 1800:  # left by a pass that was killed
+                    path.unlink()
+                    continue
+            if time.time() > until:
+                sys.exit(f"another pass is still running; if not, delete {path}")
+            time.sleep(1)
+    try:
+        yield
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def squeeze(text, limit):
+    text = re.sub(r"[ \t]+", " ", re.sub(r"\n\s*\n+", "\n", text or "")).strip()
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def checks(out):
+    """The last pass/fail counts a test tool printed, or None."""
+    found = {}
+    patterns = (("pass", r"(\d+)\s+(?:tests?\s+)?pass(?:ed|es|ing)?\b"), ("pass", r"\bpass(?:ed)?[:\s]+(\d+)\b"),
+                ("fail", r"(\d+)\s+(?:tests?\s+)?fail(?:ed|ures?|ing)?\b"), ("fail", r"\bfail(?:ed|ures?)?[:\s]+(\d+)\b"))
+    for key, rx in patterns:
+        hits = re.findall(rx, out[-6000:], re.I)
+        if hits and key not in found:
+            found[key] = int(hits[-1])
+    return found if found and sum(found.values()) else None
+
+
+def quiet_commit(command, out, cwd):
+    """(subject, sha) of a commit made with -q, whose output names nothing: from -m, a heredoc, the -F file, or the log line printed after it."""
+    m = GIT_COMMIT.search(command)
+    if not m or re.search(r"--(dry-run|help|amend|fixup|squash)\b", m["args"][:300]):
+        return None, None
+    line = re.search(r"^([0-9a-f]{7,12}) (?:\([^)]*\) )?(\S.+)$", out, re.M)
+    found = next((hit["s"] for rx in SUBJECT for hit in [rx.search(m["args"][:4000])] if hit), None)
+    file = re.search(r"-F\s*(\"[^\"]+\"|[^\s\"'<$-]\S*)", m["args"][:600])
+    if not found and file:
+        path = Path(file[1].strip('"')).expanduser()
+        path = path if path.is_absolute() else Path(cwd or ".") / path
+        try:
+            found = path.read_text(encoding="utf-8", errors="replace").splitlines()[0] if path.stat().st_size < 20000 else None
+        except (OSError, IndexError):
+            pass
+    if line and (not found or line[2].startswith(found[:30])):
+        return line[2], line[1]
+    return (found.replace("\\\"", '"').strip() or None, None) if found else (None, None)
+
+
+def locate(ref, bases):
+    """The file a transcript mention points at, or None. Drops a trailing :line."""
+    ref = re.sub(r":\d+(:\d+)?$", "", str(ref or "").strip())
+    if not ref or re.match(r"[a-z][a-z0-9+.-]*://", ref, re.I) or not vault.kind_of(ref):
+        return None
+    path = Path(ref).expanduser()
+    for p in [path] if path.is_absolute() else [Path(b) / path for b in bases if b]:
+        if p.is_file():
+            return p
+    return None
+
+
+def mentions(text):
+    """(path, caption, linked) for each media file named in a message; links first."""
+    seen = {}
+    for label, ref in LINK.findall(text or ""):
+        if vault.kind_of(re.sub(r":\d+$", "", ref)):
+            seen.setdefault(ref, (ref, label.strip(), True))
+    for ref in BARE.findall(LINK.sub(" ", text or "")):
+        seen.setdefault(ref, (ref, "", False))
+    return list(seen.values())
+
+
+class Recorder:
+    def __init__(self, cfg):
+        self.cfg, self.rec = cfg, cfg.get("record") or {}
+        self.state = jload(STATE, {"n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [], "checks": [],
+                                   "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}})
+        self.vault, self.new, self.arts = vault.load(), [], 0
+        self.state.setdefault("told_art", [i["id"] for i in self.vault["items"]] if self.state["n"] else [])
+        self.known_art = set(self.state["told_art"])
+
+    def sig(self, t, kind, lane, text="", **kw):
+        self.new.append({"n": 0, "t": t, "k": kind, "lane": lane, **({"x": text} if text else {}), **{k: v for k, v in kw.items() if v}})
+
+    def art(self, ref, how, t, lane, cwd=None, caption=None, final=False):
+        path = locate(ref, [cwd, WORK, *reversed(self.state["bases"])])
+        if path is None:
+            return
+        before = len(self.vault["items"])
+        item = vault.add(path, how=how, t=t, lane=lane, caption=squeeze(caption, 160) if caption else None, cfg=self.rec, m=self.vault, final=final)
+        if item and item["id"] not in self.known_art:
+            self.arts += len(self.vault["items"]) - before
+            self.known_art.add(item["id"])
+            self.state["told_art"].append(item["id"])
+            if vault.HOW[how] >= 3 or item["kind"] != "image":
+                self.sig(t, "art", lane, caption or path.name, a=item["id"], media=item["kind"], how=how)
+
+    def pictures(self, text, how, t, lane, cwd=None, final=False):
+        for ref, label, linked in mentions(text):
+            self.art(ref, how if linked else "looked", t, lane, cwd, label, final)
+
+    def take(self, item):
+        s, t, lane, kind = self.state, item["t"], item["lane"], item["kind"]
+        lead = (s["lanes"].get(lane) or {}).get("lead", lane == "lead")
+        cwd = item.get("cwd")
+        if cwd and cwd not in s["bases"]:
+            s["bases"] = [*s["bases"], cwd][-12:]
+        bin_ = str(int(datetime.fromisoformat(t).timestamp() // 600))
+        s["bins"].setdefault(lane, {})
+        s["bins"][lane][bin_] = s["bins"][lane].get(bin_, 0) + 1
+        s["last"] = max(s.get("last") or t, t)
+        text = item.get("text") or ""
+        if kind == "owner":
+            asked = squeeze(item.get("asked"), KEEP["ask"])
+            s["owner"].append({"id": f"y{len(s['owner']) + 1}", "t": t, "text": squeeze(text, KEEP["owner"]), **({"asked": asked} if asked else {})})
+            self.sig(t, "you", lane, squeeze(text, KEEP["owner"]), y=s["owner"][-1]["id"], asked=asked, files=item.get("files"))
+        elif kind == "say":
+            s["now"][lane] = {"t": t, "text": squeeze(text, 600)}
+            if lead:
+                self.sig(t, "say", lane, squeeze(text, KEEP["say"]), told=item.get("told"))
+            self.pictures(text, "shown" if lead else "reported", t, lane, cwd)
+        elif kind == "final":
+            if text:
+                s["now"][lane] = {"t": t, "text": squeeze(text, 600)}
+                self.sig(t, "end", lane, squeeze(text, KEEP["final"]), bad=not item.get("ok", True))
+                self.pictures(text, "shown" if lead else "reported", t, lane, cwd, final=lead)
+        elif kind == "ask":
+            s["asks"] = [a for a in s["asks"] if a["text"] != text]
+            if item.get("open"):
+                s["asks"].append({"t": t, "lane": lane, "text": squeeze(text, KEEP["ask"])})
+                self.sig(t, "ask", lane, squeeze(text, KEEP["ask"]))
+        elif kind == "plan":
+            steps = [x for x in item.get("steps") or [] if x.get("text")]
+            if steps and lead:
+                finished = sum(1 for x in steps if x["state"] in ("completed", "done"))
+                current = next((x["text"] for x in steps if x["state"] in ("in_progress", "running", "active")), "")
+                if (finished, len(steps)) != (s["plan"].get("done"), s["plan"].get("of")):
+                    self.sig(t, "plan", lane, f"{finished} of {len(steps)} steps done" + (f"; now: {squeeze(current, 120)}" if current else ""))
+                s["plan"] = {"done": finished, "of": len(steps), "now": squeeze(current, 160), "steps": [{**x, "text": squeeze(x["text"], 160)} for x in steps[:40]]}
+        elif kind == "note" and text == "context compacted":
+            s["counts"].setdefault(lane, {"tools": 0, "edits": 0, "commits": 0, "failed": 0})
+            s["counts"][lane]["compactions"] = s["counts"][lane].get("compactions", 0) + 1
+        elif kind == "note":
+            self.sig(t, "note", lane, squeeze(text, KEEP["note"]))
+        elif kind == "tool":
+            self.tool(item, t, lane, cwd)
+
+    def tool(self, item, t, lane, cwd):
+        s, name, given = self.state, item.get("tool") or "", item.get("input") or {}
+        count = s["counts"].setdefault(lane, {"tools": 0, "edits": 0, "commits": 0, "failed": 0})
+        count["tools"] += 1
+        count["failed"] += 0 if item.get("ok", True) else 1
+        path = given.get("file_path") or given.get("path") or ""
+        if name == "edit":
+            count["edits"] += 1
+            if REPORT.search(path) and item.get("ok"):
+                s["seen"][path] = 0  # read its links on this pass
+        elif name in ("pull_request_create", "pull_request_merge") and item.get("ok"):
+            url = PULL.search(item.get("out") or "")
+            verb = "opened" if name.endswith("create") else "merged"
+            self.ship(t, lane, "pr", f"PR {verb}" + (f": {given['title']}" if given.get("title") else ""), url[0] if url else None)
+        elif name == "shell":
+            self.shell(given.get("command") or "", item, t, lane, cwd, count)
+        elif path and vault.kind_of(path):
+            self.art(path, "looked", t, lane, cwd)
+        for ref in given.get("files") or []:
+            if isinstance(ref, (str, dict)):
+                self.art(ref if isinstance(ref, str) else ref.get("path"), "shown", t, lane, cwd)
+
+    def shell(self, command, item, t, lane, cwd, count):
+        out = item.get("out") or ""
+        named = [(m["subject"], m["sha"][:9]) for m in COMMIT.finditer(out)] if "commit" in command or "merge" in command or "cherry-pick" in command else []
+        quiet = [quiet_commit(command, out, cwd)] if not named and item.get("ok") else []
+        for subject, sha in named or [x for x in quiet if x[0]]:
+            count["commits"] += 1
+            self.ship(t, lane, "commit", squeeze(subject, 140), None, sha)
+        if re.search(r"\bgh pr (create|merge)\b", command) and item.get("ok"):
+            url = PULL.search(out)
+            self.ship(t, lane, "pr", "PR merged" if "merge" in command else "PR opened", url[0] if url else None)
+        elif item.get("ok") and re.search(r"\bgit push\b", command) and "--dry-run" not in command:
+            self.ship(t, lane, "push", "Pushed")
+        elif item.get("ok") and DEPLOY.search(command):
+            self.ship(t, lane, "deploy", f"Ran {DEPLOY.search(command)[1]}")
+        result = checks(out) if TESTY.search(command) else None
+        if result and (result.get("pass") or not item.get("ok")):  # "1 failed" in the output of a search is not a test run
+            before = next((c for c in reversed(self.state["checks"]) if c["lane"] == lane), None)
+            self.state["checks"] = [*self.state["checks"], {"t": t, "lane": lane, **result}][-200:]
+            turned = before is None or bool(before.get("fail")) != bool(result.get("fail"))  # only when it turns red or green
+            if turned and self.once(f"check {lane}", t):
+                self.sig(t, "check", lane, f"{result.get('pass', 0)} passed" + (f", {result['fail']} failed" if result.get("fail") else ""), bad=bool(result.get("fail")))
+        for ref in dict.fromkeys(BARE.findall(command)):
+            self.art(ref, "made", t, lane, cwd)
+
+    def once(self, key, t):
+        """True when this kind of news was not told in the last few minutes."""
+        told, now = self.state.setdefault("told", {}), datetime.fromisoformat(t).timestamp()
+        if now - told.get(key, 0) < REPEAT:
+            return False
+        told[key] = now
+        return True
+
+    def ship(self, t, lane, kind, text, url=None, sha=None):
+        if kind in ("push", "deploy") and not self.once(f"{kind} {lane}", t):
+            return
+        self.state["ships"] = [*self.state["ships"], {k: v for k, v in (("t", t), ("lane", lane), ("kind", kind), ("text", text), ("url", url), ("sha", sha)) if v}][-200:]
+        if kind == "commit":
+            self.state["commitAt"] = [*self.state.get("commitAt", []), int(datetime.fromisoformat(t).timestamp())][-5000:]
+        self.sig(t, "ship", lane, text, how=kind, url=url)
+
+    def reports(self):
+        """Pictures linked from reports the run wrote, and from the reports named in the config."""
+        paths = {p for p, done in self.state["seen"].items() if not done}
+        for pattern in self.rec.get("reports") or []:
+            paths |= {str(p) for p in WORK.glob(pattern) if p.is_file()}
+        for path in sorted(paths):
+            p = Path(path)
+            try:
+                stamp = int(p.stat().st_mtime)
+                if self.state["seen"].get(path) == stamp or p.stat().st_size > 400000:
+                    continue
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                self.state["seen"][path] = 1
+                continue
+            self.state["seen"][path] = stamp
+            t = readers.iso(stamp)
+            for ref, label, linked in mentions(text):
+                if linked:
+                    self.art(ref, "reported", t, None, p.parent, label)
+
+    def folders(self):
+        """New media in watched folders, newest first, at most maxPerPass a pass."""
+        found = []
+        for pattern in self.rec.get("watch") or []:
+            base = Path(pattern).expanduser()
+            files = base.rglob("*") if base.is_absolute() and base.is_dir() else (WORK / pattern).rglob("*") if (WORK / pattern).is_dir() else WORK.glob(pattern)
+            for p in files:
+                if vault.kind_of(p) and p.is_file() and HERE not in p.parents:
+                    found.append((p.stat().st_mtime, p))
+        since = self.state.get("watched", 0)
+        fresh = sorted((x for x in found if x[0] > since), reverse=True)[:self.rec.get("maxPerPass", 60)]
+        for stamp, p in reversed(fresh):
+            self.art(str(p), "made", readers.iso(stamp), None)
+        if fresh:
+            self.state["watched"] = fresh[0][0]
+
+    def lanes(self, batch):
+        s = self.state
+        for lid, lane in batch.lanes.items():
+            old = s["lanes"].get(lid)
+            if not lane.get("lead"):
+                if old is None:
+                    self.sig(lane["start"], "lane", lid, f"started: {lane.get('name') or lid}", model=lane.get("model"))
+                if lane["state"] != "running" and (old or {}).get("state", "running") == "running":
+                    self.sig(lane.get("end") or lane["start"], "lane", lid, "finished" if lane["state"] == "done" else "failed", bad=lane["state"] == "failed")
+            s["lanes"][lid] = {**(old or {}), **lane, "end": lane.get("end")}
+        run = {k: v for k, v in batch.run.items() if v}
+        starts = [x for x in (s["run"].get("start"), run.get("start")) if x]
+        s["run"].update(run)
+        if starts:
+            s["run"]["start"] = min(readers.iso(x) for x in starts)
+
+    def passes(self):
+        sources = self.rec.get("sources") or []
+        for spec in sources:
+            try:
+                batch = readers.read(spec, self.state["cursors"].get(spec), self.rec)
+            except (OSError, ValueError, ImportError) as exc:
+                print(f"warn: {spec.split(':')[0]}: {exc}")
+                continue
+            except Exception as exc:  # a locked or changed database must not stop the rest
+                print(f"warn: {spec.split(':')[0]}: {type(exc).__name__}: {exc}")
+                continue
+            self.lanes(batch)
+            for item in sorted(batch.items, key=lambda i: i["t"]):
+                self.take(item)
+            self.state["cursors"][spec] = batch.cursor
+        self.reports()
+        self.folders()
+        self.new.sort(key=lambda x: x["t"])
+        for row in self.new:  # numbered in the order they happened, so "read up to here" is one number
+            self.state["n"] += 1
+            row["n"] = self.state["n"]
+        KEEPER.mkdir(parents=True, exist_ok=True)
+        if self.new:
+            with open(SIGNALS, "a", encoding="utf-8") as f:
+                for row in self.new:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        vault.save(self.vault)
+        if self.arts or not vault.PUBLIC.exists():
+            vault.refresh(self.vault, auto=self.rec.get("show", 24), clip_mb=self.rec.get("clipMb", 60))
+        pulse = self.pulse()
+        jsave(PULSE, pulse)
+        if self.rec.get("feed"):
+            feed.update(self.state, pulse["run"]["state"])
+        jsave(STATE, self.state)
+        return self.new
+
+    def replies(self):
+        """The owner's messages, each with what the run did before the next one: helpers started, commits, files made."""
+        s, out = self.state, []
+        times = {"lanes": [pace.at(x["start"]) for x in s["lanes"].values() if x.get("start") and not x.get("lead")], "commits": s.get("commitAt", []),
+                 "files": [pace.at(i.get("t") or i["made"]) for i in self.vault["items"]]}
+        for n, y in enumerate(s["owner"]):
+            since, until = pace.at(y["t"]), pace.at(s["owner"][n + 1]["t"]) if n + 1 < len(s["owner"]) else float("inf")
+            after = {k: sum(since <= x < until for x in v) for k, v in times.items()}
+            out.append({**y, "after": {k: v for k, v in after.items() if v}, **({"last": True} if until == float("inf") else {})})
+        return out
+
+    def pulse(self):
+        s, now = self.state, datetime.now(timezone.utc)
+        over = not self.rec.get("feed") and bool((jload(HERE / "events.json", {}).get("run") or {}).get("done"))  # a keeper closed it by hand
+        lead = next((x for x in s["lanes"].values() if x.get("lead")), {})
+        busy = any(x.get("state") == "running" for x in s["lanes"].values())
+        state = "done" if over or (s["lanes"] and not busy) else "running"
+        start = s["run"].get("start") or s.get("last") or now.isoformat(timespec="seconds")
+        last = s.get("last") or start
+        lanes = []
+        for lane in sorted(s["lanes"].values(), key=lambda x: (not x.get("lead"), x.get("start") or "")):
+            count = s["counts"].get(lane["id"], {})
+            lanes.append({k: v for k, v in {"id": lane["id"], "name": lane.get("name"), "short": lane.get("short"), "model": lane.get("model"), "lead": lane.get("lead"),
+                                            "state": lane.get("state"), "start": lane.get("start"), "end": lane.get("end"),
+                                            "now": s["now"].get(lane["id"]), "tools": count.get("tools"), "commits": count.get("commits"),
+                                            "edits": count.get("edits")}.items() if v})
+        facts = {"start": start, "end": lead.get("end") or last, "state": state, "last": last, "plan": s["plan"], "asks": s["asks"],
+                 "lanes": [x for x in s["lanes"].values()]}
+        first = min((int(b) for bins in s["bins"].values() for b in bins), default=0)
+        final = max((int(b) for bins in s["bins"].values() for b in bins), default=0)
+        step = max(1, -(-(final - first + 1) // 180))
+        beat = {lid: [0] * ((final - first) // step + 1) for lid in s["bins"]}
+        for lid, bins in s["bins"].items():
+            for b, n in bins.items():
+                beat[lid][(int(b) - first) // step] += n
+        kinds = {}
+        for i in self.vault["items"]:
+            kinds[i["kind"]] = kinds.get(i["kind"], 0) + 1
+        return {"v": 1, "asOf": now.isoformat(timespec="seconds"),
+                "run": {"title": s["run"].get("title"), "start": start, "end": facts["end"] if state == "done" else None, "last": last, "state": state,
+                        "prs": s["run"].get("prs") or []},
+                "lanes": lanes, "beat": {"from": first * 600, "step": step * 600, "lanes": beat}, "you": self.replies(), "asks": s["asks"],
+                "plan": {k: v for k, v in s["plan"].items()}, "ships": s["ships"][-60:], "checks": s["checks"][-30:],
+                "counts": {"commits": sum(c.get("commits", 0) for c in s["counts"].values()), "edits": sum(c.get("edits", 0) for c in s["counts"].values()),
+                           "tools": sum(c.get("tools", 0) for c in s["counts"].values()), **kinds},
+                "pace": pace.estimate(facts, now.timestamp())}
+
+
+def rows(after=0):
+    try:
+        with open(SIGNALS, encoding="utf-8") as f:
+            return [r for r in map(json.loads, f) if r["n"] > after]
+    except OSError:
+        return []
+
+
+NAMES = {"you": "OWNER", "say": "says", "end": "FINISHED TURN", "lane": "lane", "ship": "shipped", "check": "checks", "art": "made", "ask": "WAITS ON OWNER",
+         "plan": "plan", "note": "note"}
+
+
+def digest(signals, limit, tz=None):
+    """Signals as short lines for a model, oldest first. Keeps what matters most when there is too much, and says what it dropped."""
+    weight = {"you": 9, "ask": 9, "end": 7, "lane": 6, "ship": 4, "check": 3, "plan": 3, "art": 4, "say": 2, "note": 1}
+    cut = {"you": 1500, "end": 1100, "say": 320}
+    lines = []
+    for s in signals:
+        t = datetime.fromisoformat(s["t"]).astimezone(tz)
+        text = squeeze(s.get("x", ""), cut.get(s["k"], 240)).replace("\n", " / ")
+        text = f"(asked: {squeeze(s['asked'], 300)}) {text}" if s.get("asked") else text
+        tag = " ".join(filter(None, [NAMES[s["k"]], s.get("y"), s.get("a"), s.get("how") if s["k"] == "ship" else "", "(bad)" if s.get("bad") else ""]))
+        lines.append((weight.get(s["k"], 1) + (2 if s.get("bad") or s.get("told") else 0), s["n"], f"#{s['n']} {t:%d %b %H:%M} {s['lane'] or '-'} {tag}: {text}"))
+    total, dropped = sum(len(x[2]) + 1 for x in lines), 0
+    for item in sorted(lines, key=lambda x: (x[0], x[1])):
+        if total <= limit:
+            break
+        lines.remove(item)
+        total -= len(item[2]) + 1
+        dropped += 1
+    out = [x[2] for x in lines]
+    return "\n".join(out + ([f"({dropped} small signals left out)"] if dropped else []))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--source", action="append", default=[], help="t3:<thread>, claude:<session or path>, codex:<thread or path>")
+    ap.add_argument("--watch", action="append", default=[], help="folder or glob whose new pictures, clips and sound are backed up")
+    ap.add_argument("--digest", type=int, metavar="CHARS", help="print new signals instead of recording")
+    ap.add_argument("--after", type=int, default=0, help="with --digest: only signals after this number")
+    ap.add_argument("--again", action="store_true", help="forget what was read and read every source from the start")
+    a = ap.parse_args()
+    if a.digest:
+        print(digest(rows(a.after), a.digest))
+        return
+    cfg = jload(CONFIG, {})
+    rec = cfg.setdefault("record", {})
+    for key, given in (("sources", a.source), ("watch", a.watch)):
+        for value in given:
+            if key == "sources":
+                readers.parse(value)
+            if value not in rec.setdefault(key, []):
+                rec[key].append(value)
+    if a.source or a.watch:
+        jsave(CONFIG, cfg)
+    with alone():
+        if a.again:
+            for path in (STATE, SIGNALS):
+                path.unlink(missing_ok=True)
+        print(once())
+
+
+def once():
+    """One pass. Returns what it found, in a line."""
+    r = Recorder(jload(CONFIG, {}))
+    new = r.passes()
+    p = jload(PULSE, {})
+    kinds = {}
+    for s in new:
+        kinds[s["k"]] = kinds.get(s["k"], 0) + 1
+    return (f"{len(new)} new signals {json.dumps(kinds)}; {r.arts} files backed up ({len(r.vault['items'])} in the vault); "
+            f"{sum(1 for x in p['lanes'] if x.get('state') == 'running')} of {len(p['lanes'])} lanes running; {json.dumps(p['pace'], ensure_ascii=False)}")
+
+
+if __name__ == "__main__":
+    main()

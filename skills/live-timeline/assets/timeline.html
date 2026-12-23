@@ -171,10 +171,10 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .spark circle{fill:var(--accent)}
 .app .grow{flex:1}
 .app.m-live,.app.m-detail{height:var(--app-h);display:flex;flex-direction:column;overflow:hidden}
-.app.m-story{min-height:var(--app-h)}
+:is(.app.m-story,.app.m-overview){min-height:var(--app-h)}
 .body{min-width:0;min-height:0}
 .m-live .body,.m-detail .body{flex:1;display:flex;flex-direction:column}
-.m-story .toast{position:fixed}
+:is(.m-story,.m-overview) .toast{position:fixed;z-index:90}
 .top{position:relative;z-index:30;padding:8px 16px 8px;border-bottom:1px solid var(--line);background:var(--bg2);display:flex;flex-direction:column;gap:5px}
 .t1,.t2{display:flex;align-items:center;gap:8px 14px;min-width:0}
 .hp{flex:none;min-width:0;overflow:hidden;padding:4px 0 4px 4px;margin-left:-4px}
@@ -209,10 +209,10 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .updbox{max-height:calc(var(--app-h) - 100% - 16px);overflow:auto;overscroll-behavior:contain}
 .updbox[hidden]{display:none}
 .mbar{display:none}
-.m-story .top{flex-direction:row;align-items:center;gap:14px}
-.m-story .t1{flex:1}
-.m-story .t1 .vs{margin-left:auto}
-.m-story .t2{flex:none}
+:is(.m-story,.m-overview) .top{flex-direction:row;align-items:center;gap:14px}
+:is(.m-story,.m-overview) .t1{flex:1}
+:is(.m-story,.m-overview) .t1 .vs{margin-left:auto}
+:is(.m-story,.m-overview) .t2{flex:none}
 .opt.img{display:inline-flex;align-items:center;gap:9px;min-height:58px;padding:4px 13px 4px 4px}
 .opt.img .th{width:48px;height:48px;border-radius:6px;border:0}
 .ask-h .mut{font-weight:500}
@@ -245,13 +245,13 @@ button.hc:not([disabled]):hover{border-color:var(--line2);background:var(--raise
 .strip{height:40px;min-width:0}
 .gcap{display:none}
 .mbar{display:block;border-top:1px solid var(--line2);background:var(--bg2);flex:none}
-.mbar>div{display:grid;grid-template-columns:repeat(4,1fr)}
-.m-story .t2{display:none}
+.mbar>div{display:grid;grid-template-columns:repeat(5,1fr)}
+:is(.m-story,.m-overview) .t2{display:none}
 .ask-h .wl{display:none}
 .mbar button{min-height:54px;flex-direction:column;justify-content:center;gap:2px;font-size:12px;font-weight:620;color:var(--tx2)}
 .mbar svg{width:20px;height:20px}
 .mbar button[aria-pressed="true"]{color:var(--tx);box-shadow:inset 0 2px 0 var(--sig)}
-.m-story .mbar{position:sticky;bottom:0;z-index:20}
+:is(.m-story,.m-overview) .mbar{position:sticky;bottom:0;z-index:20}
 .opt.img{min-height:52px}
 .opt.img .th{width:42px;height:42px}
 }
@@ -999,6 +999,7 @@ dialog.stage{--st-gutter:clamp(18px,4vw,88px);--st-ink:color-mix(in srgb,var(--s
 .st-page.tight h2{font-size:clamp(32px,min(4.5vw,7.5vh),110px)}
 .st-page.tight .st-kicker{margin-bottom:.6em}
 .st-page.tight :is(.st-copy,.st-note,.st-figures){margin-top:.55em}
+/*overview.css*/
 </style>
 </head>
 <body>
@@ -1017,6 +1018,7 @@ const H = 36e5;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nb = s => s.replace(/(\d) (?=(?:s|ms|min|h|GB|MB|KB|%)(?!\w))/g, '$1 ');  // keep "26.6 s" on one line
 const ls = {
   get(k) { if (frozen) return null; try { return localStorage.getItem(STORE + k); } catch { return null; } },
   set(k, v) { if (frozen) return; try { localStorage.setItem(STORE + k, v); } catch {} }
@@ -1036,7 +1038,7 @@ const KIND = {
   sealed: { label: 'Sealed', group: 'Sealed' }
 };
 const KINDS = Object.keys(KIND);
-const ALIAS = { orchestrator: 'decision', blocker: 'blocked' };
+const ALIAS = { jk: 'nudge', orchestrator: 'decision', blocker: 'blocked' };
 const SHAPES = {
   start: '<circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.9"/><path d="M6.6 5.2 11 8l-4.4 2.8z" fill="currentColor"/>',
   update: '<circle cx="8" cy="8" r="3.6" fill="currentColor"/>',
@@ -1065,6 +1067,7 @@ const ICON = {
   menu: sv('<path d="M2.5 4h11M2.5 8h11M2.5 12h11"/>'),
   theme: sv('<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11a5.5 5.5 0 0 0 0-11z" fill="currentColor"/>'),
   stage: sv('<rect x="1.5" y="2" width="13" height="9.5" rx="1.5"/><path d="M6.6 4.5 10 6.7 6.6 9Z" fill="currentColor" stroke="none"/><path d="M8 12v2M5 14h6"/>'),
+  overview: sv('<rect x="1.8" y="2.2" width="12.4" height="6.6" rx="1.4"/><path d="M2 11.4h7.6M2 14h5"/>'),
   live: sv('<path d="M1.5 8.5h2.8l1.9-5 3.3 9.5 1.9-4.5h3.1"/>'),
   detail: sv('<rect x="1.8" y="2.5" width="12.4" height="11" rx="1.6"/><path d="M5.8 2.5v11M8.3 6h3.6M8.3 8.6h3.6M8.3 11.2h2.2"/>'),
   story: sv('<path d="M8 4.2C6.5 3 4.3 2.7 1.8 3v9.6c2.5-.3 4.7 0 6.2 1.2 1.5-1.2 3.7-1.5 6.2-1.2V3C11.7 2.7 9.5 3 8 4.2zM8 4.2v9.6"/>'),
@@ -1074,11 +1077,12 @@ const ICON = {
   chapters: sv('<rect x="1.5" y="5.5" width="3.3" height="5" rx=".8"/><rect x="6.35" y="5.5" width="3.3" height="5" rx=".8"/><rect x="11.2" y="5.5" width="3.3" height="5" rx=".8" fill="currentColor"/>'),
   measures: sv('<path d="M2 13.5h12M3.5 10.5l3-3.5 2.5 2 4-5"/>')
 };
-let tf, wf, df, dkf;
+let tf, sf, wf, df, dkf;
 function setTz(zone) {
   const ok = z => { try { new Intl.DateTimeFormat('en-AU', { timeZone: z }); return z; } catch { return undefined; } };
   const timeZone = zone ? ok(zone) : undefined;
   tf = new Intl.DateTimeFormat('en-AU', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+  sf = new Intl.DateTimeFormat('en-AU', { timeZone, hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
   wf = new Intl.DateTimeFormat('en-AU', { timeZone, weekday: 'short' });
   df = new Intl.DateTimeFormat('en-AU', { timeZone, weekday: 'short', day: 'numeric', month: 'short' });
   dkf = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -1086,6 +1090,7 @@ function setTz(zone) {
 setTz();
 const fmt = {
   time: t => tf.format(new Date(t)),
+  clock: t => sf.format(new Date(t)),
   day: t => wf.format(new Date(t)),
   dayTime: t => fmt.day(t) + ' ' + fmt.time(t),
   date: t => df.format(new Date(t)).replace(/,/g, ''),
@@ -1108,7 +1113,7 @@ const fmt = {
     if (/^(US|A)?\$$/.test(u)) return u + v;
     return u ? `${v} ${u}` : v;
   },
-  money: n => n.toLocaleString('en-AU', { maximumFractionDigits: n < 100 ? 1 : 0 })
+  money: n => { const a = Math.abs(n); return n.toLocaleString('en-AU', a > 0 && a < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: a < 100 ? 1 : 0 }); }
 };
 const modelName = m => /^[a-z]+$/.test(m) ? m[0].toUpperCase() + m.slice(1) : m;
 function safeImagePath(value) {
@@ -1117,15 +1122,30 @@ function safeImagePath(value) {
   return !value.split('/').some(part => part === '..' || part.toLowerCase() === 'private');
 }
 const BLOCKED_LINK = /(^|\/)private\/|^\/|^~|^file:|\.\.\//i;
+const LEGACY_SHOT = /^live\/shots\/[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.(png|jpe?g|webp|gif)$/i;
 function safeHref(p) {
   if (frozen) return null;
   p = String(p).replace(/&amp;/g, '&');
+  // Browsers strip control characters and spaces before reading a scheme, so "\u0001javascript:" would run.
+  if (/[\u0000- \u007f-\u009f]/.test(p)) return null;
   let u;
   try { u = new URL(p, location.href); } catch { return null; }
-  if (/^https:\/\//i.test(p)) return u.protocol === 'https:' ? esc(p) : null;
+  const absolute = /^https:\/\//i.test(p);
+  if (absolute && u.protocol !== 'https:') return null;
+  // Another site's https link is fine; one to this page's own origin gets the same folder and decoded-segment checks as a
+  // relative link, or "https://<this host>/private/x" would skip them.
+  if (absolute && u.origin !== location.origin) return esc(p);
   const dir = location.pathname.replace(/[^/]*$/, '');
-  if (/[\x00-\x20\\]|%2e|%2f|%5c/i.test(p) || /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(p) || BLOCKED_LINK.test(p)) return null;
-  return u.origin === location.origin && u.pathname.startsWith(dir) ? esc(p) : null;
+  const rest = absolute ? p.replace(/^https:\/\/[^/?#]*/i, '').replace(/^\//, '') : p;
+  if (/[\x00-\x20\\]|%2e|%2f|%5c/i.test(p) || (!absolute && /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(p)) || BLOCKED_LINK.test(rest)) return null;
+  if (u.origin !== location.origin || !u.pathname.startsWith(dir)) return null;
+  // A server decodes the path before it looks for the file: check the decoded segments too ("%70rivate" is "private").
+  for (const seg of u.pathname.slice(dir.length).split('/')) {
+    let d;
+    try { d = decodeURIComponent(seg); } catch { return null; }
+    if (/^\.\.?$|[\/\\%\x00-\x1f]/.test(d) || d.toLowerCase() === 'private' || /^~/.test(d)) return null;
+  }
+  return esc(p);
 }
 function md(src) {
   const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
@@ -1158,17 +1178,21 @@ function normalize(raw) {
     const lane = String(e.lane || lanes[0]?.id || 'main');
     if (!laneMap[lane]) { const l = { id: lane, name: lane, short: lane.slice(0, 8), status: 'running', human: false, thread: '', model: '' }; lanes.push(l); laneMap[lane] = l; }
     const k = ALIAS[e.kind] || e.kind;
+    // Older feeds linked screenshots in live/shots/ instead of listing them in `images`: show those as thumbnails.
+    const links = Array.isArray(e.links) ? e.links.filter(l => l && l.path) : [];
+    const shots = k === 'sealed' ? [] : links.filter(l => LEGACY_SHOT.test(String(l.path)));
+    const images = k !== 'sealed' && Array.isArray(e.images) ? e.images.filter(i => i && safeImagePath(i.path) && (!i.full || safeImagePath(i.full))) : [];
+    for (const l of shots) if (!images.some(i => i.path === l.path || i.full === l.path)) images.push({ path: String(l.path), full: String(l.path), caption: String(l.label || '').replace(/^screenshot:\s*/i, '') });
     byId.set(String(e.id), {
       id: String(e.id), t, lane, kind: KIND[k] ? k : 'update',
       importance: Math.min(3, Math.max(1, parseInt(e.importance, 10) || 1)),
-      title: String(e.title || 'Untitled'), summary: e.summary ? String(e.summary) : '', why: e.why ? String(e.why) : '',
+      title: nb(String(e.title || 'Untitled')), summary: e.summary ? String(e.summary) : '', why: e.why ? String(e.why) : '',
       detail: e.detail ? String(e.detail) : '', chapter: e.chapter ? String(e.chapter) : '', state: e.state || '',
       ask: e.ask ? String(e.ask) : '', ownModel: e.model ? String(e.model) : '', thread: e.thread ? String(e.thread) : '',
       choices: Array.isArray(e.choices) ? e.choices.map(choice).filter(Boolean).slice(0, 6) : [],
       end: e.end ? Date.parse(e.end) : NaN, updated: e.updated ? Date.parse(e.updated) : NaN,
       numbers: Array.isArray(e.numbers) ? e.numbers.filter(n => n && n.label != null && n.value != null) : [],
-      links: Array.isArray(e.links) ? e.links.filter(l => l && l.path) : [],
-      images: k !== 'sealed' && Array.isArray(e.images) ? e.images.filter(i => i && safeImagePath(i.path) && (!i.full || safeImagePath(i.full))) : [],
+      links: links.filter(l => !shots.includes(l)), images,
       causedBy: (Array.isArray(e.causedBy) ? e.causedBy : e.causedBy ? [e.causedBy] : []).map(String),
       supersedes: e.supersedes ? String(e.supersedes) : ''
     });
@@ -1327,10 +1351,19 @@ function prepare(d) {
     return base + t.env + '/' + id;
   };
   R.threadOf = e => e.thread || e.L.thread || '';
+  scopeLook(run.start);
   R.seen = look.at;
   return R;
 }
 const look = { at: +ls.get('lookedAt') || 0, ids: (() => { try { const a = JSON.parse(ls.get('seenIds') || 'null'); return Array.isArray(a) ? new Set(a) : null; } catch { return null; } })(), since: null };
+// What the viewer has seen belongs to one run: a feed with another run.start (a restart that reuses e001…) starts unseen.
+function scopeLook(start) {
+  const key = String(start), had = look.run ?? ls.get('seenRun');
+  if (had === key) return;
+  if (had != null) { look.ids = new Set(); look.at = 0; look.since = null; ls.set('seenIds', '[]'); ls.set('lookedAt', '0'); }
+  ls.set('seenRun', key);
+  look.run = key;
+}
 const isNew = e => look.since != null ? e.t > look.since || (e.updated > look.since && e.kind !== 'start') : look.ids ? !look.ids.has(e.id) : false;
 const seenLabel = () => 'New since ' + (look.since != null ? fmt.dayTime(look.since) : look.at ? fmt.dayTime(look.at) : 'your last visit');
 const storedIds = () => { try { const a = JSON.parse(ls.get('seenIds') || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
@@ -1553,9 +1586,9 @@ function hashTo(id) { try { if (id ? location.hash !== '#' + id : location.hash)
 const state = { R: null, view: '', ch: '' };
 const MODES = {};
 const cur = () => MODES[state.view] || {};
-const VIEWS = [['live', 'Live'], ['detail', 'Detail'], ['story', 'Story']];
+const VIEWS = [['overview', 'Overview'], ['live', 'Live'], ['detail', 'Detail'], ['story', 'Story']];
 let data = null, feedState = 'loading', lastGoodAt = null, lastText = null, theme = ls.get('theme') || 'auto';
-const views = cls => `<div class="${cls}" role="group" aria-label="View">${VIEWS.map(([id, l]) => `<button data-mv="${id}" aria-pressed="${state.view === id}">${ICON[id]}<span>${l}</span></button>`).join('')}
+const views = cls => `<div class="${cls}" role="group" aria-label="View">${VIEWS.filter(([id]) => MODES[id]).map(([id, l]) => `<button data-mv="${id}" aria-pressed="${state.view === id}">${ICON[id]}<span>${l}</span></button>`).join('')}
   <button class="stage-start" data-act="stage" aria-haspopup="dialog" aria-keyshortcuts="s" title="Present the story (S)" ${state.R?.events.length ? '' : 'disabled'}>${ICON.stage}<span>Stage</span></button></div>`;
 function freshness(R) {
   if (frozen) return { cls: 'done', text: 'Snapshot', note: fmt.dayTime(clockNow()), short: fmt.time(clockNow()) };
@@ -1564,6 +1597,9 @@ function freshness(R) {
   if (feedState === 'stale') return { cls: 'stale', text: 'Last good copy' + (lastGoodAt ? ' ' + fmt.time(lastGoodAt) : ''), note: 'newest file unreadable', short: '' };
   if (!R) return { cls: 'stale', text: 'Loading…', note: '', short: '' };
   if (R.finished) return { cls: 'done', text: 'Finished', note: 'updated ' + fmt.dayTime(R.updated || R.end), short: fmt.dayTime(R.updated || R.end) };
+  const rec = extra.pulse?.run, recAt = Date.parse(extra.pulse?.asOf); // the recorder knows more than a feed nobody has written to yet
+  if (rec?.state === 'done' && !R.running.length) return { cls: 'done', text: 'Finished', note: fmt.dayTime(Date.parse(rec.end)), short: fmt.dayTime(Date.parse(rec.end)) };
+  if (recAt > (R.updated || 0) && clockNow() - recAt < R.stale) return { cls: 'live', text: 'Live', note: 'updated ' + fmt.ago(recAt), short: fmt.time(recAt) };
   const quiet = R.updated ? clockNow() - R.updated : 0;
   if (quiet > R.stale) return { cls: 'stale', text: 'No update for ' + fmt.dur(quiet), note: 'keeper stopped?', short: '' };
   return { cls: 'live', text: 'Live', note: R.updated ? 'updated ' + fmt.ago(R.updated) : 'checked ' + fmt.time(clockNow()), short: R.updated ? fmt.time(R.updated) : '' };
@@ -1585,7 +1621,7 @@ function drawHeader() {
 ${views('seg vs')}
 <div class="ha"><button class="btn" id="themeBtn" data-act="theme" aria-label="Theme: ${theme}">${ICON.theme}<span class="lbl">${theme === 'auto' ? 'Auto' : theme === 'dark' ? 'Dark' : 'Light'}</span></button><button class="btn" id="updBtn" data-act="update" aria-expanded="${open}" aria-label="Write update">${ICON.copy}<span class="lbl">Write update</span></button>${t3 ? `<a class="btn" id="t3Btn" href="${esc(t3)}" aria-label="Open the lead thread in T3">${ICON.ext}<span class="lbl">Lead thread</span><span class="lbs">T3</span></a>` : ''}</div></div>
 <div class="t2"><p class="status"><span class="tone ${tone}"></span><b>${esc(st.text || '')}</b><span class="mut">${esc(st.note || '')}</span></p>
-${R && state.view !== 'story' ? glance(R) : '<span class="grow"></span>'}</div>
+${R && !/^(story|overview)$/.test(state.view) ? glance(R) : '<span class="grow"></span>'}</div>
 <div class="updbox" ${open && R ? '' : 'hidden'}>${open && R ? updatePanel(R) : ''}</div>`;
 }
 // Stage takes a fixed cut of the visible story. Keep the reader mounted behind
@@ -1872,12 +1908,13 @@ function renderShell() {
   setSince(null);
   drawHeader();
   const B = $('.body', app);
-  state.mounted = state.R.events.length > 0;
+  state.mounted = state.R.events.length > 0 || state.view === 'overview';
   if (!state.mounted) { B.innerHTML = '<p class="empty-run">No events yet.</p>'; return; }
   MODES[state.view].render(state.R, B);
 }
 function setView(v) {
   if (!MODES[v] || v === state.view) return;
+  cur().leave?.();
   state.view = v; ls.set('mode', v);
   renderShell();
 }
@@ -1897,11 +1934,11 @@ function show(next) {
   state.R = next || prepare(data);
   document.title = data.run.title;
   if (first) {
-    state.view = MODES[ls.get('mode')] ? ls.get('mode') : data.run.done ? 'story' : 'live';
+    state.view = MODES[ls.get('mode')] ? ls.get('mode') : MODES.overview ? 'overview' : data.run.done ? 'story' : 'live';
     renderShell();
     const id = decodeURIComponent(location.hash.slice(1));
     if (id && state.R.by[id] && state.R.by[id].L && cur().onEvent) cur().onEvent(id);
-  } else if (!state.mounted || !state.R.events.length) renderShell();
+  } else if (!state.mounted || (!state.R.events.length && state.view !== 'overview')) renderShell();
   else {
     drawHeader();
     cur().refresh(state.R);
@@ -1927,6 +1964,24 @@ function candidate(text) {
   const d = normalize(JSON.parse(text));
   return [d, prepare(d)];
 }
+// The Overview's three files. An older run has none of them, so a missing one is asked for again only now and then.
+const EXTRA = ['front', 'pulse', 'media'], extra = frozen?.extra || {}, extraText = {}, missing = {};
+let loads = 0;
+async function loadExtra(signal) {
+  let changed = false;
+  await Promise.all(EXTRA.map(async k => {
+    if (missing[k] && loads % 5) return;
+    try {
+      const r = await fetch(`live/${k}.json`, { cache: 'no-cache', signal });
+      missing[k] = !r.ok;
+      if (!r.ok) return;
+      const text = await r.text();
+      if (text !== extraText[k]) { extra[k] = JSON.parse(text); extraText[k] = text; changed = true; }
+    } catch { /* keep the last good copy */ }
+  }));
+  loads++;
+  return changed;
+}
 let request, retry = false;
 async function load() {
   if (request) { retry = true; return; }
@@ -1943,6 +1998,7 @@ async function load() {
       ls.set('last', text); ls.set('lastAt', String(clockNow()));
     }
     lastGoodAt = clockNow(); feedState = 'ok';
+    changed = await loadExtra(request.signal) || changed;
   } catch (err) {
     feedState = data ? 'stale' : 'bad';
     if (!data) { const cached = ls.get('last'); if (cached) { try { [data, next] = candidate(cached); lastText = cached; lastGoodAt = +ls.get('lastAt') || null; feedState = 'stale'; changed = true; } catch {} } }
@@ -2033,17 +2089,23 @@ function boot() {
   }
   addEventListener('pagehide', markLooked);
   let lastLoad = clockNow(), lastInput = clockNow();
+  // ?refresh=<seconds> (1–3600, fractions kept to the millisecond: 1.2 is 1200 ms) polls faster for a live demo;
+  // anything else, below 1 s included, keeps the 60 s default.
+  // The read timer runs at exactly that interval, so reads land every 60 s, 1.2 s or 7 s, never rounded to a step. A tab that
+  // comes back, or a network that does, reads at once and restarts the timer from that read.
+  const every = (s => s >= 1 && s <= 3600 ? Math.round(s * 1e3) : 60e3)(+new URLSearchParams(location.search).get('refresh'));
+  const due = () => clockNow() - lastLoad >= every;
+  const read = () => { lastLoad = clockNow(); load(); };
+  const poller = () => setInterval(() => { if (navigator.onLine && !document.hidden) read(); }, every);
+  let pollTimer = poller();
+  const again = () => { read(); clearInterval(pollTimer); pollTimer = poller(); };
   addEventListener('offline', () => { request?.abort(); tick(); });
-  addEventListener('online', () => {
-    lastLoad = 0;
-    if (!document.hidden) { lastLoad = clockNow(); load(); }
-  });
+  addEventListener('online', () => { lastLoad = 0; if (!document.hidden) again(); });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return markLooked();
     tick();
-    if (clockNow() - lastLoad > 55e3) { lastLoad = clockNow(); load(); }
+    if (due()) again();
   });
-  setInterval(() => { if (!navigator.onLine || document.hidden || clockNow() - lastLoad < 55e3) return; lastLoad = clockNow(); load(); }, 15e3);
   setInterval(() => { if (!document.hidden) tick(); }, 15e3);
   const wake = () => { lastInput = clockNow(); document.documentElement.classList.remove('is-resting'); };
   ['keydown', 'pointerdown', 'pointermove', 'wheel', 'touchstart'].forEach(t => addEventListener(t, wake, { passive: true, capture: true }));
@@ -2052,7 +2114,7 @@ function boot() {
   load();
 }
 const register = (id, m) => { MODES[id] = m; };
-return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, isNew, seenLabel, markSeen, setSince, look, thumb, imagesHTML, sparkline, metricDelta, tally, kindLabel, headCells, askCard, eventDetail, copy, toast, sheet, boot, register, setView, state, markChapter, since, tick, safeHref, hashTo };
+return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, isNew, seenLabel, markSeen, setSince, look, thumb, imagesHTML, sparkline, metricDelta, tally, kindLabel, headCells, askCard, eventDetail, copy, toast, sheet, boot, register, setView, state, markChapter, since, tick, safeHref, hashTo, extra };
 })();
 (() => {
   const { $, $$, esc, KIND, ICON, glyph, fmt } = LT;
@@ -2300,11 +2362,13 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
     const label = (x, text, cls, anchor) => { const w = text.length * 6; if (!fits(anchor === 'end' ? x - w / 2 : x, w)) return false; placed.push([anchor === 'end' ? x - w / 2 : x, w]); s += `<text class="${cls}" x="${x.toFixed(1)}" y="${H - 6}" text-anchor="${anchor || 'middle'}">${text}</text>`; return true; };
     if (!R.finished) label(sx(R.now) - 4, (frozen ? 'as of ' : 'now ') + fmt.time(R.now), 'nowt', 'end');
     let lastDay = null;
-    const step = fit ? 3 * 36e5 : 36e5;
+    /* a short run gets ticks to the second; under 15 minutes they read as clock times with seconds */
+    const span = scale.t1 - scale.t0, secs = span < 15 * 6e4, base = fit ? 3 * 36e5 : 36e5;
+    const step = [5e3, 1e4, 15e3, 3e4, 6e4, 12e4, 3e5, 9e5, 18e5, 36e5].find(s => s < base && span / s <= (fit ? 6 : 16)) || base;
     for (let t = Math.ceil(scale.t0 / step) * step; t <= scale.t1; t += step) {
       const x = sx(t), day = fmt.day(t);
       if (scale.breaks.some(b => t > b.t0 && t < b.t1)) continue;
-      if (label(x, day !== lastDay ? day + ' ' + fmt.time(t) : fmt.time(t), 'tk')) { s += `<line class="tick" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${H - ax}" y2="${H - ax + 3}"/>`; lastDay = day; }
+      if (label(x, secs ? fmt.clock(t) : day !== lastDay ? day + ' ' + fmt.time(t) : fmt.time(t), 'tk')) { s += `<line class="tick" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${H - ax}" y2="${H - ax + 3}"/>`; lastDay = day; }
     }
     scale.breaks.forEach(b => {
       const x = padL + (b.u0 + b.u1) / 2 * (W - padL - padR);
@@ -2453,6 +2517,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   function refresh(r) {
     const list = $('.list'), left = $('.left'), box = $('.rib-s'), body = $('.lbody');
     const lt = left.scrollTop, bt = body.scrollTop, atEnd = box.scrollLeft + box.clientWidth >= box.scrollWidth - 4, mid = geo ? (box.scrollLeft + box.clientWidth / 2) / geo.W : 0;
+    if (r.run.start !== R.run.start) shownIds = new Set();  // a new run may reuse ids: animate its beats in again
     R = r; scale = buildScale();
     if (S.sel && !R.by[S.sel]?.L) S.sel = null;
     drawAsk(); drawTabs(); drawBody(); body.scrollTop = bt; drawStreamHead(); if (S.fopen) drawFilter();
@@ -3083,6 +3148,7 @@ return { $, $$, esc, ls, app, KIND, KINDS, ICON, glyph, fmt, modelName, match, i
   }
   LT.register('story', { render, refresh, onClock, onAct, onEvent: id => reveal(id) });
 })();
+/*overview.js*/
 LT.boot();
 </script>
 </body>

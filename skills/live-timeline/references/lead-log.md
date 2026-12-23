@@ -13,7 +13,7 @@ The orchestrator writes it. Lanes can append their own lines too.
 - HH:MM (lane/model) [start] The same, naming the model that does the work.
 ```
 
-- `HH:MM`: when it happened, in the run's timezone. Append; never rewrite a line. Each time is compared with the last beat that wasn't late, not just the line above: more than 6 h earlier means the next day, and more than 18 h later is a late line from the day before (it doesn't become the new reference); `[date: YYYY-MM-DD]` sets the day outright.
+- `HH:MM`: when it happened, in the run's timezone. Append; never rewrite a line: once `collect.py` has read it, an edited line (even a fixed time) comes back as a new beat, so the story gets a duplicate. Append a correction line instead. Each time is compared with the last beat that wasn't late, not just the line above: more than 6 h earlier means the next day, and more than 18 h later is a late line from the day before (it doesn't become the new reference); `[date: YYYY-MM-DD]` sets the day outright.
 - `(lane)`: a lane id from the feed (an unknown id becomes a new lane). `(lane/model)` also records the model: write it on every `[start]`, so the page can show which models ran, where and for how long.
 - `[tag]`: any number of them, anywhere on the line. Text in `` `code` `` is never a tag; an argument may hold one level of `[…]`.
 - Indented lines under a beat belong to it: append a beat and its indented lines in one write. Anything else that isn't a beat is shown to the keeper as `UNPARSED`, and so is a bad time or date. End every line with a newline; an unfinished last line waits for the next pass.
@@ -38,7 +38,7 @@ The orchestrator writes it. Lanes can append their own lines too.
 | `[best: text]` | `headline.best`, pointing at this event |
 | `[chapter: Title — one-sentence summary]` | a new chapter that starts here: copy the title and summary as written, `start` = the line's time |
 | `[key]` | importance 3: one of the few beats that belong in the run's summary |
-| `[img: path \| caption]` | an image you have reviewed, relative to the work folder; `collect.py` makes the thumbnail (symlinks into `private/` are refused) |
+| `[img: path \| caption]` | publishes an image you have looked at: naming it here is the review. The path is relative to the work folder and must resolve (symlinks followed) inside it, outside `private/` and `live/keeper/`; anything else is refused. `collect.py` makes the thumbnail in `live/thumbs/`; the original opens from the page only when it is already in `live/full/` or `live/shots/` |
 | `[model: name]` | the model, when the lane slot doesn't carry it |
 | `[thread: id]` | the T3 thread doing the work, so the page can link to it |
 | `[end]` | the run is over |
