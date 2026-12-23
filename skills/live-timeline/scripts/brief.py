@@ -6,19 +6,25 @@
   python3 live/brief.py --blockers      # only what is waiting on the owner
 """
 import argparse
-import sys
 import json
 import re
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-FEED = Path(__file__).resolve().parent / "events.json"
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import validate  # noqa: E402
+from export_visibility import unsaid  # noqa: E402
+
+FEED = HERE / "events.json"
 MARK = {"start": "▶", "update": "·", "success": "✓", "breakthrough": "★", "fail": "✕", "blocked": "!", "nudge": "◆",
-        "decision": "⬢", "orchestrator": "⬢", "review": "△", "spend": "$", "sealed": "🔒"}
+        "jk": "◆", "decision": "⬢", "orchestrator": "⬢", "review": "△", "spend": "$", "sealed": "🔒"}
 
 
 def t(s):
-    return datetime.fromisoformat(s)
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
 def options(e):
@@ -56,7 +62,7 @@ def main():
     ap.add_argument("--since", default="2h")
     ap.add_argument("--blockers", action="store_true")
     a = ap.parse_args()
-    d = json.loads(FEED.read_text())
+    d = json.loads(FEED.read_text(encoding="utf-8"))
     run = d.get("run") or d.get("night") or {}
     ev = sorted(d["events"], key=lambda e: t(e["time"]))
     now = datetime.now(t(ev[-1]["time"]).tzinfo) if ev else datetime.now().astimezone()
@@ -75,6 +81,11 @@ def main():
             print("Nothing is waiting on you.")
         return
 
+    # An update is for somebody else: words that were copied as somebody typed them stay out of all of it.
+    validate.recorded()
+    typed = {e["id"] for e in ev if "title" in (e.get("raw") or [])}
+    ev = [unsaid(e, run.get("owner")) for e in ev]
+    blockers = [e for e in ev if e["kind"] in ("blocked", "blocker") and e.get("state") != "cleared"]
     h = d.get("headline") or {}
     out = [f"{run.get('title', 'Progress')} — update {now:%a %d %b %H:%M}", ""]
     if (h.get("status") or {}).get("text"):
@@ -84,9 +95,10 @@ def main():
         out.append(f"Progress: {p['value']} of {p['of']} {p.get('label', '')}".rstrip())
     if (h.get("best") or {}).get("text"):
         out.append(f"Best so far: {h['best']['text']}" + (f" ({h['best']['note']})" if h["best"].get("note") else ""))
-    beats = [e for e in ev if t(e["time"]) >= since and (e["importance"] >= 2 or e in blockers) and e["kind"] != "spend"]
+    say = lambda e, k: f" — {e[k]}" if e.get(k) else ""
+    beats = [e for e in ev if t(e["time"]) >= since and e["id"] not in typed and (e["importance"] >= 2 or e in blockers) and e["kind"] != "spend"]
     out += ["", "What happened:" if a.since == "all" else f"Since {since.strftime('%a %H:%M' if since.date() != now.date() else '%H:%M')}:"]
-    line = lambda e: f"- {hm(e)} {MARK.get(e['kind'], '·')} {e['title']} — {e['summary']}"
+    line = lambda e: f"- {hm(e)} {MARK.get(e['kind'], '·')} {e['title']}{say(e, 'summary')}"
     chapters = {c["id"]: c for c in d.get("chapters", [])}
     if a.since == "all" and any((chapters.get(e.get("chapter")) or {}).get("digest") for e in beats):
         for cid in dict.fromkeys(e.get("chapter") for e in beats):
@@ -98,12 +110,12 @@ def main():
             if not (c.get("digest") and len(inside) > 12 and not keys):
                 out += ["  " + line(e) for e in keys]
     else:
-        out += [line(e) for e in beats] or ["- Run complete. No new milestones in this period." if run.get("done") else "- No new milestones in this period."]
+        out += [line(e) for e in beats] or ["- The run is over. No new milestones in this period." if run.get("done") else "- No new milestones in this period."]
     running = [e for e in ev if e["kind"] == "start" and e.get("state") == "running"]
     if running:
         out += ["", "In progress:"] + [f"- {e['title']} (since {hm(e)})" for e in running]
     if blockers:
-        out += ["", "Waiting on a decision:"] + [f"- {e['title']} — {e.get('ask') or e['summary']}{options(e)}" for e in blockers]
+        out += ["", "Waiting on a decision:"] + [f"- {e['title']}{say(e, 'ask') or say(e, 'summary')}{options(e)}" for e in blockers]
     groups = {}
     for m in sorted(d.get("metrics", []), key=lambda m: t(m["time"])):
         groups.setdefault(m["name"], []).append(m)

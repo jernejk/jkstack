@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Apply a story patch (JSON on stdin) to live/events.json, refresh spend, validate, install atomically.
+"""Apply a story patch (a JSON file, or JSON on stdin) to live/events.json, refresh spend, validate, install atomically.
 
-  python3 live/patch.py <<'EOF'
+  python3 live/patch.py --patch live/keeper/patch.json     # the patch file written with the Write tool; no heredoc
+  python3 live/patch.py < live/keeper/patch.json           # the same, on stdin
+
   {"events": [{"ref": "a", "time": "...", "lane": "sol", "kind": "start", ...}],
    "edit": {"e012": {"state": "done"}}, "headline": {"best": {"text": "...", "eventId": "@a"}}}
-  EOF
 
 Keys: events, edit, chapters, editChapters ({c4: {digest, keyBeats}}), metrics, lanes ({id: status}), addLanes,
 headline (merged; null deletes), run (merged), draft + fill (apply keeper/draft.json from collect.py, then fill/skip its beats).
@@ -85,7 +86,7 @@ def declare(refs, name, eid):
 
 def batch_of(path):
     try:
-        return json.loads(path.read_text()).get("batch")
+        return json.loads(path.read_text(encoding="utf-8")).get("batch")
     except (OSError, ValueError, AttributeError):
         return None
 
@@ -130,7 +131,7 @@ def drop_skipped(draft, skipped):
 
 def apply_draft(patch):
     try:
-        draft = json.loads(DRAFT.read_text())
+        draft = json.loads(DRAFT.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise SystemExit("draft: no readable live/keeper/draft.json; run collect.py first")
     draft.pop("meta", None)
@@ -211,10 +212,24 @@ def refresh_spend(data, cfg, now):
 
 
 def main():
+    args = sys.argv[1:]
+    if args and (args[0] != "--patch" or len(args) != 2):
+        raise SystemExit("usage: patch.py [--patch FILE]  (without --patch it reads the patch JSON on stdin)")
+    if args:
+        try:
+            raw = Path(args[1]).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SystemExit(f"--patch: cannot read {args[1]}: {exc.strerror}") from None
+    else:
+        raw = sys.stdin.read() if not sys.stdin.isatty() else ""
+    try:
+        patch = json.loads(raw) if raw.strip() else {}
+    except ValueError as exc:
+        raise SystemExit(f"patch is not valid JSON: {exc}") from None
+    if not isinstance(patch, dict):
+        raise SystemExit("a patch is a JSON object")
     cfg = validate.config()
-    data = json.loads(FEED.read_text())
-    raw = sys.stdin.read() if not sys.stdin.isatty() else ""
-    patch = json.loads(raw) if raw.strip() else {}
+    data = json.loads(FEED.read_text(encoding="utf-8"))
     used_draft = bool(patch.get("draft"))
     draft_batch = None
     if used_draft:
@@ -269,8 +284,13 @@ def main():
                 and "end" not in changes and "end" not in event:
             caused = [e["time"] for e in pending if eid in (e.get("causedBy") or [])]
             changes = {**changes, "end": max(caused, key=validate.when) if caused else now}
+        raw = [k for k in event.get("raw") or [] if changes.get(k, event.get(k)) == event.get(k)]  # a field written anew no longer holds copied words
         event.update(changes)
         event["updated"] = now
+        if "raw" in event and "raw" not in changes:
+            event["raw"] = raw
+            if not raw:
+                del event["raw"]
     for cid, changes in patch.get("editChapters", {}).items():
         cid, changes = ref(cid, refs), fields(changes, ("keyBeats",), refs)
         chapter = next((c for c in data.get("chapters", []) if c["id"] == cid), None)
@@ -314,7 +334,7 @@ def main():
     if batch:
         data["batch"] = batch
 
-    NEXT.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    validate.put(NEXT, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     errors, warnings, _ = validate.check(NEXT, cfg)
     new_ids = {e["id"] for e in pending}
     for w in warnings:

@@ -4,7 +4,7 @@ import math
 import re
 from decimal import Decimal, ROUND_HALF_UP, localcontext
 
-from inputs import HERE, Refused, images, narration, public, sha, validate, visible_events
+from inputs import HERE, Refused, images, narration, public, sha, unsaid, validate, visible_events
 
 FPS = 24
 MAX_EVENTS = 16
@@ -38,7 +38,7 @@ def catalog(data):
     eligible = []
     for i, e, when, cid in visible:
         ch = chapters.get(cid, {})
-        eligible.append({**e, "_index": i, "_time": when, "_chapter": cid,
+        eligible.append({**unsaid(e, data["run"].get("owner")), "_index": i, "_time": when, "_chapter": cid,
                          "_key": e["id"] in ch.get("keyBeats", [])})
     if not eligible:
         raise Refused("No visible film material.")
@@ -192,7 +192,7 @@ def build(data, root, recipe, image_flags, voice):
         links = [seen[p] for p in dict.fromkeys(e.get("causedBy") or []) if p in seen and visible[p]["_time"] < e["_time"]]
         shot = {"art": ART.get(kind, "horizon"), "kind": kind, "event": e["_index"],
                 "part": part, "chapter": chapter, "title": checked(e["title"], 64),
-                "copy": checked(e["summary"], 125) if recipe["summaries"] else "", "from": links}
+                "copy": checked(e["summary"], 125) if recipe["summaries"] and e["summary"] else "", "from": links}
         if kind in ("start", "blocked") and e.get("state"):
             shot["state"] = e["state"]
         if e["id"] in pictures:

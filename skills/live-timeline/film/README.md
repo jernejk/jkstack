@@ -2,6 +2,8 @@
 
 Turn a selected run into a short illustrated film. Follow a setback back to its source, see what changed and end on the last known result, including unanswered questions. The picture uses a night observatory, original animated diagrams and a dawn landscape. The evidence comes from your feed. Every scene labels its source and distinguishes illustrations, selected images and measurements.
 
+For a plain recap or a "what happened so far" film with real footage and music, use [run-film](../../run-film/SKILL.md) instead: it drafts from the same run in seconds. Choose Field Notes for a narrated documentary, or when every shot needs an approved source.
+
 **Only start when the owner asks for a film.** The keeper, setup, scaffold, upgrade, live page, Stage and HTML export never run this tool. Nothing here takes screenshots, fetches media, calls a model, schedules work, publishes files or sends telemetry. There is no new feed field. The normal timeline has no movie dependencies.
 
 ## A short brief for Luna

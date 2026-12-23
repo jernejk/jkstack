@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { webkit } = require('playwright');
 
-const work = process.argv[2], evidence = process.env.TIMELINE_EVIDENCE;
+const work = process.argv[2], composed = process.argv[3], evidence = process.env.TIMELINE_EVIDENCE;
 const html = fs.readFileSync(path.join(work, 'live-timeline.html'), 'utf8');
 const feed = fs.readFileSync(path.join(work, 'live/events.json'), 'utf8');
 const origin = 'https://timeline.test/', file = pathToFileURL(path.join(work, 'offline.html')).href;
@@ -25,6 +25,7 @@ async function exercise(browser, offline) {
     const url = route.request().url();
     if (!offline && url === origin) return route.fulfill({ body: html, contentType: 'text/html' });
     if (!offline && url.startsWith(origin + 'live/events.json')) return route.fulfill({ body: feed, contentType: 'application/json' });
+    if (!offline && /\/live\/(pulse|media|front)\.json/.test(url)) return route.fulfill({ status: 404, body: '' }); // a run told by hand has none
     errors.push('Unexpected request ' + url);
     return route.abort();
   });
@@ -54,6 +55,8 @@ async function exercise(browser, offline) {
   }
 
   await page.goto(offline ? file : origin);
+  await el('.app.m-overview').waitFor(); // a run opens in Overview
+  await mode('live');
   await el('.list .row').first().waitFor();
   await page.evaluate(() => { window.originalPage = document; });
   if (offline) assert.match(await el('#feedText').innerText(), /Snapshot/);
@@ -207,6 +210,50 @@ async function exercise(browser, offline) {
   await context.close();
 }
 
+// The composed Overview under a finger: slider, versions, time limit and a page of its own, at every size, live and exported.
+async function overview(browser, offline) {
+  const name = offline ? 'snapshot' : 'live', types = { '.html': 'text/html', '.json': 'application/json', '.png': 'image/png' };
+  const context = await browser.newContext({ viewport: viewport(folded), hasTouch: true, isMobile: true, colorScheme: offline ? 'dark' : 'light', reducedMotion: 'reduce', offline });
+  const page = await context.newPage(), errors = [], el = (s, more) => page.locator(s, more);
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', err => errors.push(err.message));
+  await context.route(/^https?:/, route => {
+    const at = path.join(composed, new URL(route.request().url()).pathname.slice(1) || 'live-timeline.html');
+    if (!fs.existsSync(at)) return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ body: fs.readFileSync(at), contentType: types[path.extname(at)] });
+  });
+  await page.goto(offline ? pathToFileURL(composed + '.html').href : origin);
+  await page.locator('.m-overview h1', { hasText: 'The shelves look warm now' }).waitFor();
+  const edge = () => page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('[data-cmp]')).getPropertyValue('--x')));
+  for (const size of sizes) {
+    await page.setViewportSize(viewport(size));
+    await page.waitForTimeout(160);
+    await el('[data-cmp]').scrollIntoViewIfNeeded();
+    const box = await el('[data-cmp]').boundingBox();
+    for (const share of [.25, .75]) {
+      await page.touchscreen.tap(box.x + box.width * share, box.y + box.height / 2);
+      const there = await edge();
+      assert.ok(Math.abs(there - share * 100) < 8, name + ' slider at ' + size + ' stands at ' + there);
+    }
+    const problems = await page.evaluate(() => {
+      const issues = document.documentElement.scrollWidth > innerWidth ? ['sideways page scroll'] : [];
+      for (const n of document.querySelectorAll('button, a[href], select, textarea')) if (n.offsetWidth && n.offsetHeight && !n.closest('[inert]') && (n.offsetWidth < 40 || n.offsetHeight < 40)) issues.push('small ' + n.outerHTML.slice(0, 90));
+      return issues;
+    });
+    assert.deepEqual(problems, [], name + ' Overview at ' + size.join('x') + ': ' + problems.join(', '));
+    if (evidence) await page.screenshot({ path: path.join(evidence, name + '-overview-' + size.join('x') + '.png') });
+  }
+  await el('.ov-film button', { hasText: 'Try 1' }).tap();
+  assert.equal(await el('.ov-evo-t b').innerText(), 'Try 1');
+  await el('.ov-mins button', { hasText: '15 m' }).tap();
+  assert.match(await el('.ov-mins + [data-act="ov-copy"]').getAttribute('data-say'), /15 min/);
+  await el('iframe.ov-own').scrollIntoViewIfNeeded();
+  await page.frameLocator('iframe.ov-own').locator('#o', { hasText: 'own page, parent closed' }).waitFor();
+  assert.deepEqual(errors, []);
+  console.log('PASS', name, 'Overview by touch: slider, versions, time limit and a sandboxed page at', sizes.map(s => s.join('x')).join(', '));
+  await context.close();
+}
+
 (async () => {
   if (evidence) fs.mkdirSync(evidence, { recursive: true });
   const browser = await webkit.launch();
@@ -214,5 +261,6 @@ async function exercise(browser, offline) {
     console.log('Playwright WebKit', browser.version());
     await exercise(browser, false);
     await exercise(browser, true);
+    if (composed) { await overview(browser, false); await overview(browser, true); }
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

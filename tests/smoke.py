@@ -657,7 +657,7 @@ Snapshots: see header. Ignore this prose.
         log = work / "LEAD-LOG.md"
         log.write_text(log.read_text() + "    [metric: Late = 5]\n")
         out = run(sys.executable, work / "live/collect.py", env=self.env).stdout
-        self.assertIn("UNPARSED (handle by hand):\n      [metric: Late = 5]", out)
+        self.assertIn("UNPARSED from LEAD-LOG.md, no draft:\n  event |     [metric: Late = 5]", out)
 
     def test_tags_ignore_code_spans_and_nest_one_bracket_level(self):
         work = self.lead_work("- 10:00 (sol) [ask: Pick [default on] | Fast | Slow]\n- 10:02 (sol) [result] Keep `[fail]` literal.\n"
@@ -672,8 +672,8 @@ Snapshots: see header. Ignore this prose.
     def test_keeper_unmatched_closure_can_be_acknowledged(self):
         work = self.lead_work("- 10:00 (main) [done: nonexistent]\n")
         self.assertIn("UNMATCHED done", self.collect(work, commit=False))
-        self.assertFalse(self.draft(work).get("edit"))
-        self.patch(work, {"draft": True})
+        self.assertFalse((work / "live/keeper/draft.json").exists())
+        self.patch(work, {})
         self.assertNotIn("UNMATCHED done", self.collect(work, commit=False))
 
     def test_keeper_ask_and_summary_survive_a_legacy_console(self):
@@ -736,7 +736,8 @@ Snapshots: see header. Ignore this prose.
         out = run(sys.executable, work / "live/collect.py", env=self.env).stdout
         self.assertIn("refused image shots/innocent.png", out)
         images = self.draft(work)["events"][0]["images"]
-        self.assertEqual([i.get("full", i["path"]) for i in images], ["shots/fine.png"])
+        self.assertEqual([sorted(i) for i in images], [["caption", "path"]], "a full link only where serve.py would answer the file")
+        self.assertRegex(images[0]["path"], r"^live/thumbs/1000-fine-[0-9a-f]{12}\.jpg$|^shots/fine\.png$", "a small copy where something here can make one")
         thumbs = [p.name for p in (work / "live/thumbs").glob("*")]
         self.assertLessEqual(len(thumbs), 1)
         self.assertTrue(all(re.fullmatch(r"1000-fine-[0-9a-f]{12}\.jpg", n) for n in thumbs), thumbs)
@@ -764,7 +765,7 @@ Snapshots: see header. Ignore this prose.
 
     def test_keeper_brief_sends_the_draft_only_when_collect_staged_one(self):
         brief = (ROOT / "skills/live-timeline/references/keeper-brief.md").read_text()
-        self.assertRegex(brief, r"(?i)only when collect\.py printed a `DRAFT from")
+        self.assertRegex(brief, r"With no `DRAFT from …` block there is no draft: leave out `\"draft\"`")
         work = self.init()
         (work / "STATUS.md").write_text("Changed report.\n")
         out = run(sys.executable, work / "live/collect.py", env=self.env).stdout
@@ -1004,7 +1005,7 @@ Snapshots: see header. Ignore this prose.
         self.assertEqual([e["summary"] for e in self.feed(work)["events"]], ["Keep me."])
         again = run(sys.executable, work / "live/collect.py", env=self.env).stdout
         self.assertNotIn("PENDING", again)
-        self.assertIn("UNPARSED (handle by hand):\n  stray note", again)
+        self.assertIn("UNPARSED from LEAD-LOG.md, no draft:\n  event | stray note", again)
 
     def test_done_and_review_ignore_starts_after_the_closing_beat(self):
         work = self.lead_work("- 10:30 (sol) [start] Fix parser.\n- 10:05 (sol) [review] Early review.\n"
@@ -1046,7 +1047,7 @@ Snapshots: see header. Ignore this prose.
         work = self.lead_work("- 10:00 (main) [result] Beat.\nstray text\n    [metric: Late = 5]\n")
         out = run(sys.executable, work / "live/collect.py", env=self.env).stdout
         self.assertNotIn("metrics", self.draft(work))
-        self.assertIn("UNPARSED (handle by hand):\n  stray text\n      [metric: Late = 5]", out)
+        self.assertIn("UNPARSED:\n  event | stray text\n  event |     [metric: Late = 5]", out)
         work = self.lead_work("- 10:00 (main) Wrote `` ` `` quote then [fail] `x` done.\n- 10:01 (main) [result] Keep ``a ` [fail] b`` literal.\n", name="work2")
         run(sys.executable, work / "live/collect.py", env=self.env)
         ev = self.draft(work)["events"]

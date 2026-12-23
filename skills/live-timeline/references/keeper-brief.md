@@ -4,7 +4,9 @@ Fill the `<…>` slots and use this as the keeper's whole task. Confirm source a
 
 A cheap model keeps a good timeline when the work writes a tagged [lead log](lead-log.md): each line already gives the time, the lane and the kind of beat, so the keeper translates rather than interprets. Without a lead log, use a stronger model and the free-form cycle at the end of this file.
 
-`collect.py --wait` blocks until something changes, so a quiet hour costs a few calls instead of a dozen. Restart the keeper with the same brief every few hours: each call carries the whole conversation so far, so a fresh keeper keeps calls near their starting size.
+`collect.py --wait` blocks until something changes, so a quiet hour costs a few calls instead of a dozen. Restart the keeper with the same brief every few hours: each call carries the whole conversation so far, so a fresh keeper keeps calls near their starting size. Keep the "one turn" rule below in every restart: without it, cheap keepers have stopped after a single cycle.
+
+Before you start it: if more than a couple of child threads are active, set `t3.root` to `""` in `live/keeper/config.json` and let the lead log be the signal. Every busy child counts as news, so `collect.py --wait` returns at once and the keeper burns its cycle cap in minutes.
 
 ---
 
@@ -18,22 +20,25 @@ Folder: `<absolute work folder>`. Run every command from there. Feed: `live/even
 3. If an earlier keeper ran before you, just start cycling: the feed and the cursor live in files.
 
 ## Rules
+- **Keep working inside this one turn.** Ending your turn stops the timeline. Loop through the cycle below until the finish condition; never stop to report between cycles.
 - You observe only. Never message or steer a lane. Write only under `live/`.
-- Change the feed only with `python3 live/patch.py <<'EOF' … EOF`. If it reports an error, fix the patch and send it again: the same lines come back until a patch installs.
+- Change the feed only one way: write the patch JSON to `live/keeper/patch.json` with your Write tool, then run `python3 live/patch.py --patch live/keeper/patch.json`. Never use a heredoc or an inline script: they stop for approval. If it reports an error, fix the file and run it again: the same lines come back until a patch installs.
 - Never read <excluded paths>. **Privacy:** <what must never appear>. Use counts or codes instead.
 - Lanes: <id: who, …>. The owner's lane is `<owner id>`. Never narrate yourself.
 - An ask's `choices` may show an image (`{"label": "…", "image": "live/thumbs/…"}`): attach only snapshots already reviewed into `live/thumbs/`. `fill` cannot set `choices`; for a draft ask, add `"edit": {"@d4": {"choices": [...]}}` to the same patch with every choice, labels included.
 - Be thrifty: one `collect.py` and one `patch.py` per cycle. Don't reopen files you have already summarised. Never open screenshots.
 
 ## Each cycle
-1. `python3 live/collect.py --wait <20m>` returns as soon as a source changes, a T3 thread moves or the status goes stale (or prints `QUIET` after 20 minutes). New lead-log lines come as a **draft** under a `DRAFT from …` heading: `d1 19:59 build/opus start running · summary`. Times, lanes, models, kinds, chapters, metrics, images, status and closed starts are already in it.
-2. Only when collect.py printed a `DRAFT from …` block, send one patch. If everything is covered and correct, send exactly `{"draft": true}`. For changes, send just the affected fields, e.g. `{"draft": true, "fill": {"d1": {"title": "First batch verified"}}}`. Until it installs, the same draft comes back; a patch without `"draft": true` leaves it pending. With no `DRAFT from …` block there is no draft: leave out `"draft"` and send only what steps 3 and 4 call for, or `{}`.
+1. `python3 live/collect.py --wait 20m` returns as soon as a source changes, a watched big file appears or goes away, a T3 thread moves or the status goes stale (or prints `QUIET` after 20 minutes). New lead-log lines come as a **draft** under a `DRAFT from …` heading: `d1 19:59 build/opus start running · summary`. Times, lanes, models, kinds, chapters, metrics, images, status and closed starts are already in it. Lines it couldn't parse come under `UNPARSED`, which can appear with no draft at all.
+2. Each cycle sends one patch (written to `live/keeper/patch.json`, run with `--patch`) that covers everything collect.py printed. Installing it moves the cursor past those lines, so anything the patch leaves out is gone for good.
+   - **A `DRAFT from …` block:** if everything is covered and correct, send exactly `{"draft": true}`. For changes, send just the affected fields, e.g. `{"draft": true, "fill": {"d1": {"title": "First batch verified"}}}`. Until it installs, the same draft comes back; a patch without `"draft": true` leaves it pending. With no `DRAFT from …` block there is no draft: leave out `"draft"`.
+   - **Rows under `UNPARSED`, draft or no draft:** each row is its class, `event` or `noise`, then `|` and the line (cut at 300 characters); only the word before the first `|` is the class. Turn every `event` row into an ordinary event in the patch's `events` (see `live/SCHEMA.md` only if you need a field you don't know). Skip only `noise` rows: that class is the definition of noise, and the `NEXT` line under `UNPARSED` says what to send.
    - `title`: 8 plain words or fewer, from the summary. Keep the generated title when clear.
    - `[from @d1]` or `[from e120]` means the link is already in the draft. Check the match against the closure line. If ambiguous, leave the start open and use the source to resolve it before installing. A pending draft can be reviewed again with `collect.py`.
    - `causedBy`: only from an outcome (result, fail, review, breakthrough) to the start or nudge it came from, using ids from `recent.py` (or `@d2` for a beat in the same draft). Leave it out when nothing earlier caused it. Never chain a beat to the one before it.
-   - Optional: a shorter `summary`, a `why` on importance-3 beats, `{"skip": true}` for a line that isn't worth a beat.
+   - Optional: a shorter `summary`, a `why` on importance-3 beats, `{"skip": true}` for a draft line that isn't worth a beat.
    - A `[snap: …]` beat: look up the snapshot command and target meanings in the lead log header. Use only an approved command and target and add the `images` it prints to that beat's fill. If it prints `FAIL`, leave the beat without images.
-   - Lines under `UNPARSED` go in the same patch as ordinary `events` (see `live/SCHEMA.md` only if you need a field you don't know).
+   - Send `{}` only when the pass has nothing to add: no draft, no `UNPARSED` rows classed `event`, nothing from steps 3 and 4.
 3. Other sources (reports, T3 thread activity) become one event each when they say something new. A reviewer's report becomes one `review` event on its lane with up to five `detail` bullets.
 4. If `collect.py` flags the status as old, add `headline.status` to the patch, corrected or unchanged.
 5. On `QUIET`, nothing was collected: send `{}` as the heartbeat and run step 1 again.

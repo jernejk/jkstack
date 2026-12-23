@@ -1,0 +1,204 @@
+{
+ "pop": {
+  "file": "pop.opus",
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "Pop.wav",
+    "by": "AnthonyRox",
+    "page": "https://freesound.org/s/212974/"
+   }
+  ]
+ },
+ "pop-low": {
+  "file": "pop-low.opus",
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "Pop.wav",
+    "by": "AnthonyRox",
+    "page": "https://freesound.org/s/212974/"
+   }
+  ]
+ },
+ "click": {
+  "file": "click.opus",
+  "on": "start",
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "mechanical key medium.wav",
+    "by": "bigmonmulgrew",
+    "page": "https://freesound.org/s/378084/"
+   }
+  ]
+ },
+ "switch": {
+  "file": "switch.opus",
+  "on": "start",
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "pressing a light toggle switch",
+    "by": "hintringer",
+    "page": "https://freesound.org/s/249931/"
+   }
+  ]
+ },
+ "pencil": {
+  "file": "pencil.opus",
+  "on": "start",
+  "trim": -3,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "writing-short-5",
+    "by": "newagesoup",
+    "page": "https://freesound.org/s/335514/"
+   }
+  ]
+ },
+ "typing": {
+  "file": "typing.opus",
+  "on": "start",
+  "trim": -4,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "Typing on Keyboard_Portuondo.wav",
+    "by": "postworkflow",
+    "page": "https://freesound.org/s/360666/"
+   }
+  ]
+ },
+ "thud": {
+  "file": "thud.opus",
+  "on": "start",
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "Body fall_03.wav",
+    "by": "Adam_N",
+    "page": "https://freesound.org/s/346693/"
+   }
+  ]
+ },
+ "slap": {
+  "file": "slap.opus",
+  "on": "start",
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "Index Card Flips (handle business paper mvmt) 02.wav",
+    "by": "cmorris035",
+    "page": "https://freesound.org/s/319154/"
+   }
+  ]
+ },
+ "confirm": {
+  "file": "confirm.opus",
+  "on": "start",
+  "trim": -2.5,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "mechanical key hard.wav",
+    "by": "bigmonmulgrew",
+    "page": "https://freesound.org/s/378085/"
+   },
+   {
+    "title": "Xylo N&D 62 D3.aif",
+    "by": "beskhu",
+    "page": "https://freesound.org/s/273876/"
+   }
+  ]
+ },
+ "bell": {
+  "file": "bell.opus",
+  "on": "start",
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "Bike Bell.WAV",
+    "by": "OTBTechno",
+    "page": "https://freesound.org/s/134688/"
+   }
+  ]
+ },
+ "shutter": {
+  "file": "shutter.opus",
+  "on": "start",
+  "trim": -6,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "t70 - 3 - 22.1.11 single shot.wav",
+    "by": "toiletrolltube",
+    "page": "https://freesound.org/s/180215/"
+   }
+  ]
+ },
+ "swish": {
+  "file": "swish.opus",
+  "trim": -2,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "Mouth-swoosh-01.wav",
+    "by": "newagesoup",
+    "page": "https://freesound.org/s/372520/"
+   }
+  ]
+ },
+ "whoosh": {
+  "file": "whoosh.opus",
+  "trim": -3.5,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "MERCEDES passing fast.wav",
+    "by": "addiofbaddi",
+    "page": "https://freesound.org/s/241722/"
+   },
+   {
+    "title": "Woosh (stick swung in the air)",
+    "by": "Dalesome",
+    "page": "https://freesound.org/s/352719/"
+   }
+  ]
+ },
+ "whoosh-quick": {
+  "file": "whoosh-quick.opus",
+  "trim": -1.5,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "MERCEDES passing fast.wav",
+    "by": "addiofbaddi",
+    "page": "https://freesound.org/s/241722/"
+   },
+   {
+    "title": "Woosh (stick swung in the air)",
+    "by": "Dalesome",
+    "page": "https://freesound.org/s/352719/"
+   }
+  ]
+ },
+ "whoosh-big": {
+  "file": "whoosh-big.opus",
+  "trim": -5,
+  "licence": "CC0",
+  "from": [
+   {
+    "title": "MERCEDES passing fast.wav",
+    "by": "addiofbaddi",
+    "page": "https://freesound.org/s/241722/"
+   },
+   {
+    "title": "Woosh (stick swung in the air)",
+    "by": "Dalesome",
+    "page": "https://freesound.org/s/352719/"
+   }
+  ]
+ }
+}

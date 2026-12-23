@@ -1,23 +1,69 @@
 #!/usr/bin/env python3
-"""Make one offline, text-only timeline from a scaffolded run. Never follows evidence paths."""
+"""Make a copy of the page that needs no server and never refreshes.
+
+  python3 live/export.py page.html            # one file, pictures inside; a clip shows its first frame
+  python3 live/export.py page                 # a folder with index.html and media/; clips and sound play
+  python3 live/export.py page.html --text     # words and numbers only
+
+It holds what the page shows and nothing else. Left out: the owner's messages beyond the words the page quotes, what the helpers wrote,
+raw questions, evidence links, event attachments, keeper files and everything in the vault that is not on the page.
+Every file is opened the way serve.py opens it, never through a link, so nothing from outside the run's folder gets in.
+Read the copy before you share it: names, decisions and pictures are still in it.
+"""
 import argparse
 import base64
+import contextlib
 import hashlib
 import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
+import serve
 import validate
+from export_visibility import unsaid
 
 LIVE = Path(__file__).resolve().parent
+FILE = re.compile(r"live/(?:media|thumbs|full|shots)/[\w.-]+")
+OWN = re.compile(r"live/front/[\w-]+\.html")
+MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp", "avif": "image/avif"}
+MARKER = '<script id="snapshot" type="application/json"></script>'
+INSIDE = 24  # MB of pictures a single file may hold
 
 
 def fields(record, keys):
     return {k: record[k] for k in keys.split() if k in record and isinstance(record[k], (str, int, float))}
 
 
-def story(source):
-    """Keep only display fields. In particular, never serialize the raw feed or its keeper metadata."""
-    run = source["run"]
+@contextlib.contextmanager
+def opened(ref, folder=None):
+    """A file under the run's folder (or another one): a regular file that no link leads to, as the server would open it, else None."""
+    root = serve.open_root(folder or LIVE.parent)
+    try:
+        fd = serve.open_under(root, ref.split("/"))
+        if fd is None:
+            yield None
+        else:
+            with os.fdopen(fd, "rb") as f:
+                yield f
+    finally:
+        if serve.SAFE_OPEN:
+            os.close(root)
+
+
+def take(ref, folder=None):
+    with opened(ref, folder) as f:
+        return f.read() if f else None
+
+
+def story(source, said=None):
+    """Keep only display fields. In particular, never serialize the raw feed or its keeper metadata.
+    said: {event id: the words the Overview quotes from that message}."""
+    run, said = source["run"], said or {}
     validate.when(source["updated"])
     gone = {e["supersedes"] for e in source["events"] if e.get("supersedes")}
     visible = {e["id"] for e in source["events"]} - gone
@@ -40,7 +86,7 @@ def story(source):
     for event in source["events"]:
         if event["id"] not in visible:
             continue
-        row = fields(event, "id time lane kind importance chapter title summary why ask state updated model end")
+        row = fields(unsaid(event, run.get("owner"), said.get(event["id"])), "id time lane kind importance chapter title summary why ask state updated model end")
         row["choices"] = [validate.choice_label(c) for c in event.get("choices", [])]
         row["causedBy"] = [x for x in event.get("causedBy", []) if x in visible]
         row["numbers"] = [fields(n, "label value unit of") for n in event.get("numbers", [])]
@@ -48,39 +94,166 @@ def story(source):
     return out
 
 
-def export(page, destination):
-    cfg = json.loads(validate.CONFIG.read_text(encoding="utf-8"))
-    deny = cfg.get("deny") or {}
-    if deny.get("wordsFile"):
-        Path(deny["wordsFile"]).expanduser().read_text(encoding="utf-8")
-    for directory in deny.get("wordsFromDirs", []):
-        list(Path(directory).expanduser().iterdir())
-    errors, _, source = validate.check(LIVE / "events.json", cfg)
+def read(name):
+    try:
+        data = json.loads(take(f"live/{name}") or b"{}")
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def quoted(front):
+    """The words the Overview quotes from the owner's messages, by the event that tells of the message."""
+    feed, said = read("keeper/record.json").get("feed") or {}, {}
+    for call in front.get("calls") or []:
+        event = feed.get(str(call.get("id", "")).split(".")[0])
+        if event and call.get("said"):
+            said.setdefault(event, f"“{call['said']}”")
+    return said
+
+
+def overview():
+    """What the Overview shows: the composed page as it is, and from the recorder only counts, times, names and the finish estimate."""
+    front, pulse, media = read("front.json"), read("pulse.json"), read("media.json")
+    out = {}
+    if front:
+        out["front"] = {k: front[k] for k in ("v", "by", "asOf", "lenses", "hero", "outlook", "calls", "blocks", "captions", "told") if k in front}
+    if pulse:
+        told = {str(c.get("id", "")).split(".")[0] for c in front.get("calls") or []}  # a message nobody told yet has only its raw words
+        out["pulse"] = {**{k: pulse[k] for k in ("v", "asOf", "beat", "counts", "pace", "left") if k in pulse},
+                        "run": {**fields(pulse.get("run") or {}, "title start end last state stopped"), "prs": (pulse.get("run") or {}).get("prs") or []},
+                        "lanes": [fields(x, "id name short model lead state why start end tools commits edits") for x in pulse.get("lanes") or []],
+                        "you": [{**fields(y, "id t last"), "after": y.get("after") or {}} for y in pulse.get("you") or [] if y.get("id") in told],
+                        "ships": [fields(x, "t kind") for x in pulse.get("ships") or []]}
+    if media:
+        out["media"] = {"v": 1, "backedUp": media.get("backedUp", 0), "items": [i for i in media.get("items") or [] if FILE.fullmatch(str(i.get("src", "")))]}
+    out["html"] = {}
+    for b in front.get("blocks") or []:
+        body = take(b["src"]) if b.get("type") == "html" and OWN.fullmatch(str(b.get("src", ""))) else None
+        if body is not None:
+            out["html"][b["src"]] = body.decode("utf-8")
+    return out
+
+
+def shown(front):
+    """Ids the composed page names, in order; they get the bigger copy."""
+    text = json.dumps({k: front.get(k) for k in ("hero", "calls", "blocks")})
+    return list(dict.fromkeys(re.findall(r'"(a\d{3,})"', text)))
+
+
+def inside(extra):
+    """Put the pictures into the page itself, the ones it names first, up to INSIDE megabytes. A clip or a sound keeps its poster."""
+    media = extra.get("media")
+    if not media:
+        return
+    first = {i: n for n, i in enumerate(shown(extra.get("front") or {}))}
+    left, files, keep = INSIDE * 1024 * 1024, {}, []
+    ffmpeg = shutil.which("ffmpeg")
+    with tempfile.TemporaryDirectory() as tmp:
+        for item in sorted(media["items"], key=lambda i: (first.get(i["id"], 999), -(i.get("score") or 0))):
+            for field, width in (("src", 1440), ("thumb", 0)):
+                ref = item.get(field)
+                if not ref or ref in files or (field == "src" and (item["kind"] != "image" or item["id"] not in first)):
+                    continue
+                data, path = take(ref) if FILE.fullmatch(ref) else None, Path(ref)
+                if data is None:
+                    continue
+                if width and ffmpeg and path.suffix != ".gif":
+                    big, small = Path(tmp) / f"big{path.suffix}", Path(tmp) / f"small{path.suffix}"
+                    big.write_bytes(data)
+                    if subprocess.run([ffmpeg, "-v", "error", "-nostdin", "-y", "-i", str(big), "-map_metadata", "-1", "-vf", f"scale='min({width},iw)':-2", "-q:v", "4", str(small)],
+                                      capture_output=True).returncode == 0 and small.stat().st_size < len(data):
+                        data = small.read_bytes()
+                if len(data) * 4 / 3 > left:
+                    continue
+                left -= len(data) * 4 // 3
+                files[ref] = f"data:{MIME.get(path.suffix.lower().lstrip('.'), 'image/jpeg')};base64,{base64.b64encode(data).decode()}"
+            if item.get("thumb") in files or item.get("src") in files:
+                keep.append({**item, **({"still": True} if item["kind"] != "image" else {})})
+    media["items"] = sorted(keep, key=lambda i: str(i.get("t")))
+    extra["files"] = files
+
+
+def beside(extra, folder):
+    """Copy what the page shows into the folder, clips and sound included. The page then names only what was copied."""
+    files = {}
+    for ref in {r for i in (extra.get("media") or {}).get("items", []) for r in (i.get("src"), i.get("thumb")) if r and FILE.fullmatch(r)}:
+        with opened(ref) as f:
+            if f:
+                target = folder / "media" / Path(ref).name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as out:
+                    shutil.copyfileobj(f, out)
+                files[ref] = f"media/{target.name}"
+    extra["files"] = files
+
+
+def check():
+    """(the config, the feed) when the feed passes every check, deny list included."""
+    if not os.path.lexists(validate.CONFIG):
+        raise ValueError("live/keeper/config.json is not there, and it says what must stay out")
+    cfg = validate.config()
+    validate.deny_rx(cfg)  # says so when the list cannot be read
+    validate.recorded()
+    feed = take("live/events.json")
+    if feed is None:
+        raise ValueError("live/events.json is not a regular file in this folder")
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / "events.json").write_bytes(feed)
+        errors, _, source = validate.check(Path(tmp) / "events.json", cfg)
     if errors:
         raise ValueError(f"feed failed validation ({len(errors)} errors). Run live/validate.py locally")
-    payload = json.dumps(story(source), allow_nan=False, separators=(",", ":")).replace("<", r"\u003c")
-    html = page.read_text(encoding="utf-8")
-    marker = '<script id="snapshot" type="application/json"></script>'
-    if html.count(marker) != 1 or html.count("<script>") != 1:
+    return cfg, source
+
+
+def export(page, destination, text=False):
+    cfg, source = check()
+    folder = destination.suffix.lower() != ".html"
+    if folder and destination.suffix:
+        raise ValueError("choose a new .html file, or a new folder")
+    if folder and text:
+        raise ValueError("--text makes one .html file")
+    if destination.exists():
+        raise ValueError(f"{destination} is there already; choose a new name")
+    extra = overview()
+    out = story(source, quoted(extra.get("front") or {}))
+    if text:
+        extra = {k: v for k, v in extra.items() if k in ("front", "pulse")}
+    if extra.get("front") or extra.get("pulse") or extra.get("media"):
+        if validate.denied(extra, cfg):
+            raise ValueError("the Overview or a lane name holds a denied term (deny list in keeper/config.json)")
+        out["extra"] = extra
+    html = (take(page.name, page.absolute().parent) or b"").decode("utf-8")
+    if html.count(MARKER) != 1 or html.count("<script>") != 1:
         raise ValueError("expected a current live page. Upgrade the run first")
-    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
-    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-    policy = f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    if folder:
+        destination.mkdir(parents=True)
+        beside(extra, destination)
+    elif extra:
+        inside(extra)
+    scripts = [html.split("<script>", 1)[1].split("</script>", 1)[0], *(s for own in (extra.get("html") or {}).values() for s in re.findall(r"<script\b[^>]*>(.*?)</script\s*>", own, re.S | re.I))]
+    allow = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'" for s in scripts)
+    files = "data: 'self' file:" if folder else "data:"
+    policy = f"default-src 'none'; script-src {allow}; style-src 'unsafe-inline'; img-src {files}; " + (f"media-src {files}; " if folder else "") + "base-uri 'none'; form-action 'none'"
+    payload = json.dumps(out, allow_nan=False, ensure_ascii=False, separators=(",", ":")).replace("<", r"\u003c")
     html = html.replace("<head>", f'<head>\n<meta http-equiv="Content-Security-Policy" content="{policy}">', 1)
-    html = html.replace(marker, marker.replace("</script>", payload + "</script>"))
-    if destination.suffix.lower() != ".html":
-        raise ValueError("choose a new .html file")
-    with destination.open("x", encoding="utf-8", newline="\n") as file:
+    html = html.replace(MARKER, MARKER.replace("</script>", payload + "</script>"))
+    target = destination / "index.html" if folder else destination
+    with target.open("x", encoding="utf-8", newline="\n") as file:
         file.write(html)
+    return target
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("destination", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("destination", type=Path, help="a new .html file, or a new folder")
     parser.add_argument("--page", type=Path, default=LIVE.parent / "live-timeline.html", help="trusted scaffold page")
+    parser.add_argument("--text", action="store_true", help="leave out every picture")
     args = parser.parse_args()
     try:
-        export(args.page, args.destination)
+        target = export(args.page, args.destination, args.text)
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
         parser.error(str(exc))
-    print(f"Saved {args.destination}. Review all story text and measures before sharing.")
+    size = sum(p.stat().st_size for p in ([target] if target == args.destination else args.destination.rglob("*")) if p.is_file())
+    print(f"Saved {target}, {size / 1024 ** 2:.1f} MB. Review all story text, measures and pictures before sharing.")
+    sys.exit(0)

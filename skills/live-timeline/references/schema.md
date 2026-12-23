@@ -6,7 +6,8 @@ only through **`live/patch.py`**.
 
 ## Your rules
 
-- **Change the feed only with `python3 live/patch.py`** (patch JSON on stdin). It assigns ids, stamps `updated`,
+- **Change the feed only with `python3 live/patch.py --patch live/keeper/patch.json`**: write the patch JSON to that
+  file with your Write tool first (never a heredoc; it stops for approval). It assigns ids, stamps `updated`,
   refreshes spend from `keeper/config.json`, validates, and swaps the file in atomically. If validation fails nothing
   is installed and the draft stays at `live/events.next.json`: fix the patch and run it again.
 - **Observe, don't steer.** Don't message lanes, edit their files or start model calls. The page must never distract
@@ -19,12 +20,11 @@ only through **`live/patch.py`**.
 
 ## Each cycle
 
-```bash
-python3 live/collect.py                 # what changed since the last pass
-python3 live/patch.py <<'EOF'           # what it means, as story beats
-{ "events": [ … ], "edit": { … }, "headline": { … } }
-EOF
-```
+1. `python3 live/collect.py` prints what changed since the last pass.
+2. Write what it means, as story beats, to `live/keeper/patch.json` with the Write tool:
+   `{ "events": [ … ], "edit": { … }, "headline": { … } }`
+3. `python3 live/patch.py --patch live/keeper/patch.json` installs it. (`python3 live/patch.py < live/keeper/patch.json`
+   does the same.)
 
 If nothing worth a beat happened, skip the patch — or send `{}` so `updated` moves and the page doesn't show "No
 update for 40 min — keeper stopped?". Send `{}` at least every 20 minutes while the work is running.
@@ -121,6 +121,7 @@ hour or two on a night run, one or two a day on a multi-day run. Titles are two 
 | `thread` | optional | The T3 thread doing the work; links the lane to it. |
 | `choices` | on `blocked` | 2–6 short options when the owner must pick one: shown under "Needs you". Each is a label of 80 characters or fewer, or `{ "label": "Neon", "image": "live/thumbs/neon.jpg" }` to show a reviewed snapshot beside the option. The image path follows the rules under "Image snapshots"; text and the update use the label. |
 | `supersedes` | optional | The id this corrects. The old one leaves the story and shows as "Replaces". |
+| `raw` | optional | The fields that hold words as somebody typed them: a list of `title`, `summary`, `why`, `ask`. They show on this page only; copies, films and updates leave them out. The recorder fills it for the owner's messages, reports and questions. An `edit` that writes such a field anew takes it off the list. |
 
 **Importance.** `3` only for breakthroughs, blockers and beats the lead tags `[key]`: a few a day. `2` for anything that
 changes what a lane does next. `1` for progress, repeats and housekeeping.
@@ -252,7 +253,7 @@ an unknown `kind` draws as `update`; an unknown `lane` gets its own track; a dup
 `images` is optional on any event except `sealed`:
 
 ```json
-{"images":[{"path":"live/thumbs/check.jpg","caption":"Reviewed batch summary","full":"assets/check.png"}]}
+{"images":[{"path":"live/thumbs/check.jpg","caption":"Reviewed batch summary","full":"live/full/check.png"}]}
 ```
 
-`path` points to a small local snapshot, typically about 640 pixels wide. `caption` is optional plain text. `full` optionally opens the original. Paths are relative to the page and must stay inside its reviewed preview directory: no URL schemes, absolute paths, traversal, encoded path tricks, or `private/`. Up to three thumbnails appear on a beat in the stream; all appear in its detail, where each opens `full`. The validator checks path structure, not file existence or image contents. Inspect every image, caption, and original before including it, with one exception: a `snap.py` shot of a page the lead tagged with `[snap: …]`. The tag vouches for the page, and `snap.py` refuses error responses, blank pages and pages showing a denied term, so the keeper attaches those without opening them. Sealed events carry no images.
+`path` points to a small local snapshot, typically about 640 pixels wide. `caption` is optional plain text. `full` optionally opens the original. Paths are relative to the page and must stay inside its reviewed preview directory: no URL schemes, absolute paths, traversal, encoded path tricks, or `private/`. `serve.py` answers only images directly in `live/thumbs/`, `live/full/` and `live/shots/`, so put a `full` there or leave it out (a lead-log `[img:]` sets `full` only when the image is already in one of them). Up to three thumbnails appear on a beat in the stream; all appear in its detail, where each opens `full`. An older feed's `links` to `live/shots/<name>.png|jpg|webp|gif` show as thumbnails too. The validator checks path structure, not file existence or image contents. Inspect every image, caption, and original before including it, with one exception: a `snap.py` shot of a page the lead tagged with `[snap: …]`. The tag vouches for the page, and `snap.py` refuses error responses, blank pages and pages showing a denied term, so the keeper attaches those without opening them. Sealed events carry no images.

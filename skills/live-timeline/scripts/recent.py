@@ -11,7 +11,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-data = json.loads((Path(__file__).resolve().parent / "events.json").read_text())
+data = json.loads((Path(__file__).resolve().parent / "events.json").read_text(encoding="utf-8"))
 n = int(sys.argv[1]) if len(sys.argv) > 1 else 12
 replaced = {e.get("supersedes") for e in data.get("events", [])}
 events = [e for e in data.get("events", []) if e["id"] not in replaced]
@@ -33,7 +33,7 @@ for e in events:
         if not e.get(key):
             continue
         try:
-            at = datetime.fromisoformat(e[key])
+            at = datetime.fromisoformat(str(e[key]).replace("Z", "+00:00"))
             if at.tzinfo and (e["lane"] not in last or last[e["lane"]][0] < at):
                 last[e["lane"]] = (at, e["id"])
         except (TypeError, ValueError):

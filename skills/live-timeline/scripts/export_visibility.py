@@ -1,4 +1,4 @@
-"""Shared visibility policy for the optional briefing and documentary exports."""
+"""What may leave with a copy of the feed: the shared policy of the exported page, the briefing and the documentary."""
 from bisect import bisect_right
 
 import validate
@@ -11,6 +11,16 @@ VISIBILITY_FIELDS = EXCLUDE | {"visible", "visibility"}
 def public(row):
     return (not row.get("draft") and not any(row.get(key) for key in EXCLUDE)
             and row.get("visible", True) is True and row.get("visibility", "public") == "public")
+
+
+def unsaid(event, owner, said=None):
+    """The event without the words that were copied as somebody wrote them; "raw" names the fields that hold them. A message is then called by
+    the words the page quotes from it, if there are any."""
+    raw = [k for k in event.get("raw") or [] if k in validate.RAW]
+    out = {k: v for k, v in event.items() if k != "raw" and k not in raw}
+    if "title" in raw:
+        out["title"] = said or ("A question is open" if event.get("kind") in ("blocked", "blocker") else f"A message from {owner or 'the owner'}")
+    return {"summary": "", **out}
 
 
 def visible_events(data):
@@ -32,7 +42,7 @@ def visible_events(data):
         cid = e.get("chapter")
         if not cid and chapters:
             # As in patch.py, a tie goes to the last appended chapter, early events to the first.
-            pos = bisect_right(starts, when, key=lambda entry: entry[0])
+            pos = bisect_right([entry[0] for entry in starts], when)
             cid = starts[pos - 1][2] if pos else next(iter(chapters))
         if public(chapters.get(cid, {})):
             visible.append((i, e, when, cid))

@@ -137,6 +137,26 @@ class Film(unittest.TestCase):
             self.assertNotIn(b"DraftMarker", doc.read_bytes())
             self.assertNotIn(b"876543", doc.read_bytes())
 
+    def test_words_as_somebody_typed_them_stay_out(self):
+        self.source["events"][0].update(title="TypedMarker", summary="SummaryMarker", why="WhyMarker", raw=["title", "summary", "why"])
+        self.source["events"][1].update(title="A helper finished", summary="ReportMarker", raw=["summary"])
+        self.save()
+        self.plan("--summaries", "--chapters", "--event", self.source["events"][0]["id"], "--event", self.source["events"][1]["id"])
+        for doc in self.cut.iterdir():
+            self.assertNotIn(b"Marker", doc.read_bytes())
+        review = (self.cut / "review.txt").read_text(encoding="utf-8")
+        self.assertIn("A message from", review)
+        self.assertIn("A helper finished", review)
+
+    def test_a_record_that_does_not_say_which_words_were_copied_is_refused(self):
+        state = self.live / "keeper/record.json"
+        for text in (json.dumps({"n": 3, "lanes": {}}), "{}", "[]", '{"v": 2, "n":'):
+            state.write_text(text)
+            self.call(FILM, "plan", self.run_dir, self.cut, ok=False, rejection="damaged or from an earlier version")
+            self.assertFalse(self.cut.exists())
+        state.write_text(json.dumps({"v": 2, "n": 3, "lanes": {}}))
+        self.plan()
+
     def test_reviewed_sources_must_still_be_visible(self):
         image = {"path": "tile.png"}
         event = self.source["events"][0]

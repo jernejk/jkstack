@@ -15,7 +15,7 @@ from pathlib import Path, PureWindowsPath
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "scripts"))
 import validate
-from export_visibility import public, visible_events
+from export_visibility import public, unsaid, visible_events
 
 MIB = 1024 * 1024
 
@@ -72,12 +72,18 @@ def feed(root, title):
     deny = cfg.get("deny") or {}
     if deny.get("wordsFile") or deny.get("wordsFromDirs"):
         raise Refused("External deny sources cannot be followed. Use a vetted offline copy with inline deny phrases.")
+    state = live / "keeper/record.json"
+    try:
+        marked = not os.path.lexists(state) or validate.marked(json.loads(file_path(state, 64 * MIB).read_bytes()))
+    except ValueError:
+        marked = False
+    if not marked:
+        raise Refused("The record of this run is damaged or from an earlier version, so nobody can say which words were copied from messages. Record it anew.")
     errors, _, data = validate.check(source, cfg)
     if errors or data.get("schema") != 2 or not isinstance(data.get("run"), dict):
         raise Refused("Feed validation failed. Inspect schema 2 and the deny rules locally.")
     # The cover is the sole editorial text that did not pass through validate.check.
-    _, phrases = validate.deny_terms(cfg)
-    if any(term in title.lower() for term in phrases):
+    if validate.denied(title, cfg):
         raise Refused("The editorial title contains denied text.")
     return data
 

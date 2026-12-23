@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Synthetic browser checks, no server. Default: Python Playwright Chromium.
 
-Use --stage for just the Stage checks or --webkit for fold/rotate checks with Node Playwright on the module path.
+Use --stage for just the Stage checks, --overview for just the composed Overview, or --webkit for fold/rotate checks with Node Playwright
+on the module path.
 Set TIMELINE_EVIDENCE to a directory to save screenshots.
 """
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -39,6 +42,7 @@ def serve(page, html, feed, state=None):
 
 
 def open_page(browser, html, feed, width=1280, height=900, scheme="dark", mode=None, init="", clock=False, state=None, hash=""):
+    """mode is the view this browser remembers. Without one the page opens in Overview and this goes on to Live, or to Story for a finished run."""
     context = browser.new_context(viewport={"width": width, "height": height}, color_scheme=scheme)
     page = context.new_page()
     errors = []
@@ -53,7 +57,14 @@ def open_page(browser, html, feed, width=1280, height=900, scheme="dark", mode=N
     page.goto("https://timeline.test/" + hash)
     page.locator("#runTitle").filter(has_text=feed["run"]["title"]).wait_for(state="attached")
     page.wait_for_function("document.querySelector('.app .body')?.children.length > 0")
+    if not mode and not hash:
+        go_on(page, feed)
     return context, page, errors
+
+
+def go_on(page, feed=None):
+    assert page.locator('.app.m-overview [data-mv="overview"][aria-pressed="true"]').count() >= 1, "a run opens in Overview"
+    switch(page, "story" if (feed or {}).get("run", {}).get("done") else "live")
 
 
 def switch(page, mode):
@@ -166,6 +177,7 @@ def standalone(browser, work, feed):
         page.clock.install()
         page.goto(path.as_uri())
         page.locator("#feedText", has_text="Snapshot").wait_for(timeout=3000)
+        go_on(page)
         if width < 700:
             page.locator(".quick").click()
         assert page.locator(".pulse").bounding_box()["y"] >= page.locator(".ltabs").bounding_box()["y"] + 40
@@ -202,8 +214,10 @@ def capture(browser, html, feed, folder):
         page = context.new_page()
         serve(page, html, feed)
         page.goto("https://timeline.test/")
-        page.locator(".signal").wait_for()
         page.wait_for_timeout(2300)
+        go_on(page)
+        page.locator(".signal").wait_for()
+        page.wait_for_timeout(1500)
         page.locator(".signal").click()
         page.wait_for_timeout(2000)
         page.keyboard.press("Escape")
@@ -250,6 +264,7 @@ def stage_example(browser, work):
         el, press = page.locator, page.keyboard.press
         stage = el(".stage")
         page.set_default_timeout(5000)
+        go_on(page, feed)
         el(".m-story .stage-start:visible").first.click()
         assert ("Snapshot" if offline else "As of") in el(".st-time").inner_text()
         assert page.evaluate("document.activeElement.matches('.st-page')")
@@ -427,6 +442,275 @@ def stage_edge_cases(browser, html, base):
     print("PASS Stage queued updates, reader anchor, shortcut scope, empty and chapterless runs, long text, replacements and units")
 
 
+def picture(path, shade, size=(320, 180)):
+    """A gradient as a PNG, so that two of them differ only in brightness."""
+    w, h = size
+    rows = b"".join(b"\0" + b"".join(bytes((min(255, shade + x * 90 // w), min(255, shade + y * 90 // h), shade)) for x in range(w)) for y in range(h))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+OWN_PAGE = """<!doctype html><p id="o"></p><script>let far = 'open'; try { parent.document.title } catch { far = 'closed' }
+document.getElementById('o').textContent = 'own page, parent ' + far</script>"""
+
+
+def composed(work, now):
+    """A run whose Overview was composed: a slider, three versions, a time limit and a page of its own."""
+    live = work / "live"
+    subprocess.run([sys.executable, str(ROOT / "skills/live-timeline/scripts/init.py"), str(work), "--title", "Warmer catalogue", "--owner", "Owner", "--tz", "UTC", "--no-t3"],
+                   check=True, capture_output=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    items = []
+    for n, shade in enumerate((30, 90, 150), 1):
+        picture(live / f"media/a00{n}.png", shade)
+        items.append({"id": f"a00{n}", "kind": "image", "src": f"live/media/a00{n}.png", "w": 320, "h": 180, "t": stamp(now - timedelta(minutes=40 - n * 10))})
+    (live / "media.json").write_text(json.dumps({"v": 1, "backedUp": 3, "items": items}))
+    (live / "front").mkdir(exist_ok=True)
+    (live / "front/own.html").write_text(OWN_PAGE)
+    front = {"v": 1, "asOf": stamp(now), "lenses": ["interface"], "hero": {"name": "Catalogue", "headline": "The shelves look warm now", "media": ["a003"]},
+             "outlook": {"phase": "building", "low": 30, "high": 90, "at": stamp(now), "why": "One helper is left.", "advice": "run",
+                         "options": {"run": {"get": "Every shelf."}, "box": {"minutes": 60, "get": "The first shelf."}, "wrap": {"get": "What works."}}},
+             "calls": [], "captions": {"a001": "Cold light", "a003": "Warm light"},
+             "blocks": [{"id": "look", "type": "compare", "title": "The same shelf", "before": "a001", "after": "a003", "labels": ["Public", "Beta"]},
+                        {"id": "steps", "type": "evolution", "title": "Three tries", "frames": [{"media": f"a00{n}", "label": f"Try {n}"} for n in (1, 2, 3)]},
+                        {"id": "own", "type": "html", "title": "A drawing of its own", "src": "live/front/own.html", "height": 160}]}
+    (live / "front.json").write_text(json.dumps(front))
+    return front
+
+
+def composed_page(browser, work):
+    """The composed Overview, live and as one exported file. Its parts answer mouse and keyboard, and news does not undo what the reader did."""
+    now = datetime.now(timezone.utc)
+    front, offline = composed(work, now), work.parent / "composed.html"
+    subprocess.run([sys.executable, str(work / "live/export.py"), str(offline)], check=True, capture_output=True)
+    edge = "getComputedStyle(document.querySelector('[data-cmp]')).getPropertyValue('--x').trim()"
+
+    def files(route):
+        name = urlsplit(route.request.url).path.lstrip("/") or "live-timeline.html"
+        if (work / name).is_file():
+            route.fulfill(path=work / name)
+        else:
+            route.fulfill(status=404, body="")
+
+    for how, width, scheme in [("live", 1280, "dark"), ("live", 390, "light"), ("file", 1280, "light"), ("file", 390, "dark")]:
+        what = f"{how} at {width}"
+        context = browser.new_context(viewport={"width": width, "height": 844}, color_scheme=scheme, offline=how == "file", reduced_motion="reduce")
+        page, errors, asked = context.new_page(), [], []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: asked.append(r.url))
+        page.clock.install()
+        if how == "live":
+            page.route("**/*", files)
+        page.goto("https://timeline.test/" if how == "live" else offline.as_uri())
+        page.locator(".m-overview h1", has_text=front["hero"]["headline"]).wait_for()
+        # The slider moves the edge between the two pictures, also from the keyboard.
+        assert page.evaluate(edge) == "50%", what
+        slider = page.locator("[data-cmp] input")
+        slider.scroll_into_view_if_needed()
+        box = page.locator("[data-cmp]").bounding_box()
+        page.mouse.click(box["x"] + box["width"] * .2, box["y"] + box["height"] / 2)
+        there = float(page.evaluate(edge)[:-1])
+        assert 13 <= there <= 27, (what, there)
+        slider.press("ArrowRight")
+        assert float(page.evaluate(edge)[:-1]) == there + 1, what
+        # Every version can be opened, and the focus stays on its button.
+        big = page.locator(".ov-evo-m img")
+        first = big.get_attribute("src")
+        page.locator(".ov-film button", has_text="Try 2").click()
+        assert big.get_attribute("src") != first and page.locator(".ov-evo-t b").inner_text() == "Try 2", what
+        assert page.locator('.ov-film button[aria-pressed="true"]').evaluate("e => e === document.activeElement"), what
+        # The chosen time limit is in the message that gets copied.
+        page.locator(".ov-mins button", has_text="30 m").click()
+        assert "30 min" in page.locator('.ov-mins + [data-act="ov-copy"]').get_attribute("data-say"), what
+        # A page of its own runs its script and cannot reach the page around it.
+        own = page.locator("iframe.ov-own")
+        own.scroll_into_view_if_needed()
+        page.frame_locator("iframe.ov-own").locator("#o", has_text="own page, parent closed").wait_for(timeout=5000)
+        assert own.get_attribute("sandbox") == "allow-scripts", what
+        no_overflow(page, what)
+        if width == 390:
+            small = page.evaluate(SMALL)
+            assert not small, (what, small)
+        if how == "live":
+            kept, news = page.evaluate(edge), {**front, "hero": {**front["hero"], "headline": f"News at {width}"}}
+            (work / "live/front.json").write_text(json.dumps(news))
+            poll(page)
+            page.locator(".m-overview h1", has_text=f"News at {width}").wait_for()
+            assert page.evaluate(edge) == kept and page.locator(".ov-evo-t b").inner_text() == "Try 2", what
+            (work / "live/front.json").write_text(json.dumps(front))
+        else:
+            assert asked[0] == offline.as_uri() and all(u.startswith(("data:", "about:", "blob:")) for u in asked[1:]), (what, [u[:120] for u in asked])
+        assert not errors, (what, errors)
+        context.close()
+    print("PASS composed Overview: slider, versions, time limit and a sandboxed page, live and exported, at 1280 and 390")
+
+
+def recorded(now):
+    """A pulse as the recorder writes it, with every field that the page reads."""
+    t = lambda m: stamp(now - timedelta(minutes=m))
+    return {"v": 1, "asOf": t(0), "run": {"title": "Warmer", "start": t(300), "last": t(1), "state": "running", "prs": [{"number": 7, "url": "https://example.com/7", "title": "Warm", "state": "open"}]},
+            "lanes": [{"id": "lead", "name": "Lead", "short": "Lead", "model": "opus", "lead": True, "state": "running", "start": t(300), "now": {"t": t(1), "text": "Reads"}, "tools": 90, "commits": 3, "edits": 20},
+                      {"id": "light", "name": "Light", "short": "Light", "model": "sol", "state": "done", "start": t(200), "end": t(20), "now": {"t": t(20), "text": "Done"}, "tools": 40, "commits": 2, "edits": 9},
+                      {"id": "frame", "name": "Frame", "short": "Frame", "model": "sol", "state": "failed", "why": "usage limit", "start": t(90), "end": t(30), "now": {"t": t(30), "text": "Halfway"}, "tools": 12}],
+            "beat": {"from": int((now - timedelta(minutes=300)).timestamp()), "step": 600, "lanes": {"lead": [1, 4, 2], "light": [0, 3, 1], "frame": [0, 0, 1]}},
+            "you": [{"id": "y1", "t": t(120), "text": "Make it warmer", "after": {"lanes": 1, "commits": 2, "files": 3}}, {"id": "y2", "t": t(40), "text": "And quieter", "after": {"lanes": 1, "commits": 1, "files": 2}}], "asks": [], "plan": {"done": 2, "of": 5}, "ships": [{"t": t(30), "lane": "light", "kind": "commit", "text": "Warm light", "sha": "abc1234"}],
+            "checks": [{"t": t(25), "lane": "light", "pass": 9, "fail": 1}], "counts": {"commits": 5, "edits": 29, "tools": 130, "image": 3, "video": 1, "audio": 1}, "pace": {"phase": "building", "low": 90, "high": 180, "basis": ["one lane working"]}, "left": {"outside": 4, "big": 2}}
+
+
+ATTACK = '"><img src=x onerror="window.attack=1">\'><svg onload="window.attack=1">'
+
+
+# Which fields of front.py's own rules an example does not use, and what the rules say against it.
+UNUSED = """import json, front
+f = front.load()
+def miss(fields, values, path):
+    out = []
+    for k, rule in fields.items():
+        have = [v[k] for v in values if v.get(k) not in (None, "")]
+        out += [f"{path}.{k}: not in the example"] if not have else miss(rule.fields, [x for v in have for x in (v if isinstance(v, list) else [v])], f"{path}.{k}") if hasattr(rule, "fields") else []
+    return out
+out = front.check(f) + miss(front.HERO, [f["hero"]], "hero") + miss(front.OUTLOOK, [f["outlook"]], "outlook") + miss(front.CALL, f["calls"], "call") + miss(front.COMMON, f["blocks"], "block")
+for kind, fields in front.TYPES.items():
+    out += miss(fields, [b for b in f["blocks"] if b["type"] == kind], kind)
+print(json.dumps(out))"""
+
+
+def everything(work, now):
+    """An Overview that uses every field there is: each kind of block, and every field of each."""
+    front, t = composed(work, now), stamp(now)
+    front["told"] = {"passes": 3, "by": "sonnet", "tokens": 41000}
+    front["hero"].update(lede="Three tries, one kept.", facts=[{"value": 3, "from": 1, "label": "lamps"}], links=[{"label": "Open", "url": "https://example.com/"}])
+    way = {"get": "What works.", "skip": "The last shelf.", "cost": "Nothing", "say": "Go on", "minutes": 60}
+    front["outlook"].update(heading="Every shelf", left=[{"text": "Merge", "state": "next"}], options={"run": way, "box": way, "wrap": way, "steer": [{"why": "Too dark", "say": "Make it lighter"}]})
+    front["calls"] = [{"id": "y1", "at": t, "said": "Make it warmer", "did": "It glows now", "pushed": "further", "proof": "a002", "before": "a001", "after": "a003", "fact": {"from": 1, "to": 3, "label": "lamps"}, "updated": t}]
+    look, own = front["blocks"][0], front["blocks"][2]
+    look.update(view="slide", note="Same lamp", at=t, updated=t, nav="Shelf", wide=True, lens="interface")
+    front["blocks"][1]["frames"][0].update(note="Too cold", at=t)
+    front["blocks"] = [look, front["blocks"][1], own] + [{"id": "b-" + b["type"], "title": "One finding", **b} for b in (
+        {"type": "moment", "media": ["a002"]}, {"type": "watch", "media": ["a001"]}, {"type": "gallery", "media": ["a001", "a002"]},
+        {"type": "numbers", "items": [{"label": "Load", "from": 9, "to": 3, "unit": "s", "better": "down", "note": "On one machine"}]},
+        {"type": "trend", "metric": "", "points": [{"x": "Mon", "y": 9, "at": t}, {"x": "Tue", "y": 3, "at": t, "label": "Cache"}], "unit": "s", "better": "down", "target": {"y": 4, "label": "goal"}},
+        {"type": "decision", "options": [{"label": "One", "note": "Slow", "media": "a001"}, {"label": "Two", "chosen": True}], "why": "Cheaper", "effect": "Shipped", "by": "Owner"},
+        {"type": "hunt", "symptom": "It was dark", "suspects": [{"text": "Lamp", "verdict": "cleared", "how": "Swapped"}, {"text": "Cache", "verdict": "cause"}], "cause": "The cache", "fix": "Cleared", "proof": "It glows", "media": "a003"},
+        {"type": "diagram", "nodes": [{"id": "a", "label": "Shelf", "group": "Shop", "note": "Wood"}, {"id": "b", "label": "Lamp", "state": "new"}], "edges": [{"from": "a", "to": "b", "label": "light", "state": "new"}], "beforeLabel": "Then", "afterLabel": "Now"},
+        {"type": "steps", "steps": [{"title": "Look", "state": "done", "note": "ok", "media": "a001"}, {"title": "Merge", "state": "next"}]},
+        {"type": "table", "cols": ["A", "B"], "rows": [["x", "1"]], "best": [0]}, {"type": "code", "file": "a.ts", "before": "a()", "after": "b()", "lang": "ts"},
+        {"type": "open", "items": [{"text": "A real shop", "kind": "unknown"}]})]
+    (work / "live/front.json").write_text(json.dumps(front))
+    out = json.loads(subprocess.run([sys.executable, "-B", "-c", UNUSED], cwd=work / "live", check=True, capture_output=True, text=True).stdout)
+    assert out == ["trend.metric: not in the example"], out  # a metric or points: this one has points
+    return front
+
+
+def hostile_page(browser, work):
+    """The page shows three files that other programs write. Whatever stands in one of their fields, it is shown as text or not at all. And an outlook that has run out gives way."""
+    now = datetime.now(timezone.utc)
+    front = everything(work, now)
+    front["hero"]["facts"][0].update(since=5, html="x")  # fields that the rules do not know
+    whole = {"front": front, "pulse": recorded(now), "media": {**json.loads((work / "live/media.json").read_text()), "bytes": 9000}}
+    context = browser.new_context(viewport={"width": 1280, "height": 844}, reduced_motion="reduce")
+    page, served, turn, errors = context.new_page(), dict(whole), 0, []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.clock.install()
+
+    def files(route):
+        name = urlsplit(route.request.url).path.lstrip("/") or "live-timeline.html"
+        stem = Path(name).stem
+        if name in ("live/front.json", "live/pulse.json", "live/media.json"):
+            route.fulfill(content_type="application/json", body=json.dumps({**served[stem], "turn": turn}))
+        elif (work / name).is_file():
+            route.fulfill(path=work / name)
+        else:
+            route.fulfill(status=404, body="")
+
+    def look():
+        """Reads at once, as after a lost network, and waits until the page holds all three files of this turn: a field that comes too late would pass unseen."""
+        nonlocal turn
+        turn += 1
+        page.evaluate("dispatchEvent(new Event('online'))")
+        for _ in range(150):
+            if page.evaluate("n => ['front', 'pulse', 'media'].every(k => LT.extra[k].turn === n)", turn):
+                return
+            page.wait_for_timeout(20)
+        raise AssertionError(f"the page never read turn {turn}")
+
+    def ways(value, way=()):
+        """Every kind of field once: the same key in all items of a list counts as one."""
+        if isinstance(value, dict):
+            return {w for k, v in value.items() for w in ways(v, (*way, k))}
+        return {w for v in value for w in ways(v, (*way, "*"))} if isinstance(value, list) else {way}
+
+    def put(value, way):
+        if not way:
+            return ATTACK
+        if way[0] == "*":
+            return [put(v, way[1:]) for v in value] if isinstance(value, list) else value
+        return {**value, way[0]: put(value[way[0]], way[1:])} if isinstance(value, dict) and way[0] in value else value
+
+    page.route("**/*", files)
+    page.goto("https://timeline.test/")
+    page.locator(".m-overview h1", has_text=front["hero"]["headline"]).wait_for()
+    text = page.locator(".m-overview").inner_text()
+    assert "4 outside its folders" in text and "2 over the size limits" in text, text
+    fields = [(name, way) for name, value in whole.items() for way in sorted(ways(value))]
+    for name, way in fields:
+        served[name] = put(whole[name], way)
+        look()
+        served[name] = whole[name]
+        found = page.evaluate("[window.attack, document.querySelectorAll('img[src=\"x\"], svg[onload]').length]")
+        assert found == [None, 0] and not errors, (name, way, found, errors)
+    look()
+    assert page.locator(".m-overview h1", has_text=front["hero"]["headline"]).count(), "the page shows the good files again"
+    # Three hours later the outlook of 30 to 90 minutes is over: the recorder's own range counts and nothing is suggested any more.
+    late = now - timedelta(hours=3)
+    served["front"] = {**front, "outlook": {**front["outlook"], "at": stamp(late)}}
+    look()
+    says = page.locator("#ov-outlook").inner_text()
+    assert "One helper is left" not in says and "Suggested" not in says and "one lane working" in says and "What works." in says, says
+    # While it runs, the gallery starts with what was made for the owner, and an hour of age costs a point.
+    aged = lambda n, score, hours: {**whole["media"]["items"][n], "score": score, "t": stamp(now - timedelta(hours=hours))}
+    served["front"], served["media"] = front, {**whole["media"], "items": [aged(0, 30, 0), aged(1, 43, 5), aged(2, 43, 20)]}
+    look()
+    order = page.evaluate("[...document.querySelectorAll('#ov-made .ov-made img')].map(i => i.src.match(/a00\\d/)[0])")
+    assert order == ["a002", "a001", "a003"], order
+    # A helper that broke off did not finish, and a lead that broke off brought no result.
+    earlier, reads = {**front, "asOf": stamp(now - timedelta(minutes=60))}, lambda what: " ".join(page.locator(what).first.inner_text().split())
+    broke = {**whole["pulse"]["lanes"][2], "id": "again", "why": "rate limit"}
+    for more, says in (([], "1 helper stopped: usage limit · 1 helper finished"), ([broke], "2 helpers stopped with an error · 1 helper finished")):
+        served["front"], served["pulse"] = earlier, {**whole["pulse"], "lanes": [*whole["pulse"]["lanes"], *more]}
+        look()
+        assert says in reads(".ov-since"), (says, reads(".ov-since"))
+    assert reads(".ov-ln.failed .nm small").endswith("· stopped: usage limit") and "stopped with an error" in reads("#ov-lanes .ov-key"), reads("#ov-lanes")
+    # Of dozens of helpers the page shows those at work, those that broke off, the latest and the longest. One press shows the others, and they stay.
+    ran = lambda n, minutes, state="done": {"id": f"h{n}", "name": f"Helper {n}", "state": state, "start": stamp(now - timedelta(minutes=250 - n)), "end": None if state == "running" else stamp(now - timedelta(minutes=250 - n - minutes))}
+    crowd, named = [whole["pulse"]["lanes"][0], ran(0, 1, "failed"), *(ran(n, 30 - n) for n in range(1, 23)), ran(249, 1, "running")], lambda: [b.inner_text() for b in page.locator(".ov-ln .nm b").all()]
+    served["pulse"] = {**whole["pulse"], "lanes": crowd}
+    look()
+    assert named() == ["Lead", *(f"Helper {n}" for n in (*range(9), *range(18, 23), 249))] and "16 of 25 shown" in reads("#ov-lanes .ov-h"), (named(), reads("#ov-lanes .ov-h"))
+    page.get_by_role("button", name="Show all 25").click()
+    for _ in "again":
+        assert len(named()) == 25 and "shown" not in reads("#ov-lanes .ov-h") and not page.get_by_role("button", name="Show all 25").count(), named()
+        assert page.evaluate("Math.abs(document.querySelector('[data-over]').getBoundingClientRect().bottom - document.querySelector('.ov-axis').getBoundingClientRect().top) < 2"), "the owner's messages run through every row"
+        look()
+    ended = {**whole["pulse"]["run"], "state": "done", "end": stamp(now)}
+    for run, pill, eye in (({**ended, "stopped": "usage limit"}, "Stopped usage limit", "Stopped: usage limit"), (ended, "Finished", "The result")):
+        served["front"], served["pulse"] = front, {**whole["pulse"], "run": run}
+        look()
+        assert reads("#feedText").startswith(pill) and reads(".ov-eye b").lower() == eye.lower(), (reads("#feedText"), reads(".ov-eye"))
+    # Nothing in the two words of a reason runs, either: they are read only once a run is over.
+    served["pulse"] = {**whole["pulse"], "run": {**ended, "stopped": ATTACK}}
+    look()
+    assert page.evaluate("[window.attack, document.querySelectorAll('img[src=\"x\"], svg[onload]').length]") == [None, 0] and "onerror" in reads(".ov-eye b").lower(), reads(".ov-eye")
+    served["pulse"] = whole["pulse"]
+    # A run of which nothing could be backed up still says what was left alone.
+    served["media"] = {"v": 1, "backedUp": 0, "items": []}
+    look()
+    says = page.locator("#ov-made").inner_text()
+    assert "6 files not backed up: 4 outside its folders, 2 over the size limits" in says, says
+    context.close()
+    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), an outlook that has run out gives way, what broke off is not called finished, dozens of helpers fold, and files left alone are counted without a picture")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="timeline-browser-") as tmp:
         work = Path(tmp) / "work"
@@ -437,15 +721,23 @@ def main():
         if sys.argv[1:] == ["--webkit"]:
             (work / "live/events.json").write_text(json.dumps(demo_feed(base())), encoding="utf-8")
             subprocess.run([sys.executable, str(work / "live/export.py"), str(work / "offline.html")], check=True)
-            subprocess.run(["node", str(ROOT / "tests/timeline-webkit.cjs"), str(work)], check=True)
+            composed(work.parent / "composed", datetime.now(timezone.utc))
+            subprocess.run([sys.executable, str(work.parent / "composed/live/export.py"), str(work.parent / "composed.html")], check=True, capture_output=True)
+            subprocess.run(["node", str(ROOT / "tests/timeline-webkit.cjs"), str(work), str(work.parent / "composed")], check=True)
             return
         from playwright.sync_api import sync_playwright
         html = (work / "live-timeline.html").read_text(encoding="utf-8")
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.environ.get("TIMELINE_CHROMIUM"))
-            stage_example(browser, work.parent / "stage")
-            stage_edge_cases(browser, html, base)
+            if sys.argv[1:] != ["--overview"]:
+                stage_example(browser, work.parent / "stage")
+                stage_edge_cases(browser, html, base)
             if sys.argv[1:] == ["--stage"]:
+                browser.close()
+                return
+            composed_page(browser, work.parent / "composed")
+            hostile_page(browser, work.parent / "hostile")
+            if sys.argv[1:] == ["--overview"]:
                 browser.close()
                 return
             finished_import(browser, html, base())
@@ -464,7 +756,7 @@ def main():
 
 
 def finished_import(browser, html, feed):
-    """A finished two-beat run with a snapshot: opens in Story, images and their full links, update text, cached-feed fallback."""
+    """A finished two-beat run with a snapshot: images and their full links, update text, cached-feed fallback."""
     now = datetime.now(timezone.utc)
     start = now - timedelta(hours=4)
     feed["run"].update(start=stamp(start), done=True)
@@ -484,7 +776,7 @@ def finished_import(browser, html, feed):
         for scheme in ("light", "dark"):
             state = {"malformed": False}
             context, page, errors = open_page(browser, html, feed, width, 1100, scheme, clock=True, state=state)
-            assert page.locator('.app.m-story [data-mv="story"][aria-pressed="true"]').count() >= 1, "a finished run opens in Story"
+            assert page.locator('.app.m-story [data-mv="story"][aria-pressed="true"]').count() >= 1
             page.wait_for_function("(() => { const i = document.querySelector('.film-s img'); return i && i.complete && i.naturalWidth > 0; })()")
             assert page.locator("#feed").is_visible() and "Finished" in page.locator("#feedText").inner_text()
             assert "12 of 12 rows match" in page.locator(".hcells").inner_text()
@@ -504,7 +796,7 @@ def finished_import(browser, html, feed):
             page.wait_for_function("document.querySelector('#feedText').textContent.includes('Last good copy')")
             assert page.locator('.list .row[data-ev="e002"]').count() == 1, "the last good story stays on screen"
             assert not errors, errors
-            print(f"PASS width={width} theme={scheme}: opens in Story, image and full link, folded gap, update draft, cached-feed fallback, no overflow or JS errors")
+            print(f"PASS width={width} theme={scheme}: Story, image and full link, folded gap, update draft, cached-feed fallback, no overflow or JS errors")
             context.close()
 
 
@@ -521,7 +813,9 @@ def finished_with_open_start(browser, html, feed):
          "title": "Build ships", "summary": "Last beat."}]
     feed["metrics"] = []
     context, page, errors = open_page(browser, html, feed, hash="#e2")
-    assert page.locator('[data-beat="e2"].open').count() == 1, "a #id link opens that beat"
+    assert "Build ships" in page.locator(".sheet").inner_text(), "a #id link opens that beat over the Overview"
+    page.keyboard.press("Escape")
+    go_on(page, feed)
     page.locator("#themeBtn").click()
     assert page.evaluate("document.documentElement.dataset.theme") == "light" and page.evaluate(f"localStorage.getItem('{STORE}theme')") == "light"
     page.locator('.tabs [data-id="lanes"]').click()
@@ -551,7 +845,7 @@ def busy_feed(browser, html, feed):
     feed["events"], feed["metrics"] = events, []
     times = {e["id"]: e["time"] for e in events}
     context, page, errors = open_page(browser, html, feed, 390, 900)
-    assert page.locator(".app.m-live").count() == 1, "a running run opens in Live"
+    assert page.locator(".app.m-live").count() == 1
     page.locator('[data-act="zoom"][data-z="3"]').click()
     xs = page.evaluate("[...document.querySelectorAll('.rib-s .dot')].map(d => [d.dataset.id, +d.dataset.x])")
     assert len(xs) > 200, len(xs)
@@ -604,7 +898,7 @@ def story_and_lanes(browser, html, feed):
     feed = story_feed(feed)
     for width in (390, 1280):
         context, page, errors = open_page(browser, html, feed, width)
-        assert page.locator(".app.m-live").count() == 1, "a running run opens in Live"
+        assert page.locator(".app.m-live").count() == 1
         assert page.locator("#t3Btn").get_attribute("href") == "t3code://threads/env-1/lead-thread"
         ask = page.locator(".askbar .ask")
         assert ask.locator(".t3").get_attribute("href") == "t3code://threads/env-1/lead-thread"
@@ -647,7 +941,7 @@ def story_and_lanes(browser, html, feed):
         switch(page, "live")
         assert page.evaluate(f"localStorage.getItem('{STORE}mode')") == "live", "the chosen mode is remembered"
         assert not errors, errors
-        print(f"PASS story and lanes at {width}: opens in Live, key beats, digest override, expand, lanes+models, choices, T3 links, withheld links, every mode")
+        print(f"PASS story and lanes at {width}: key beats, digest override, expand, lanes+models, choices, T3 links, withheld links, every mode")
         context.close()
 
 

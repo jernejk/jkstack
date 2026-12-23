@@ -9,6 +9,7 @@ collect.py calls parse() when config has "leadLog"; the keeper only adds titles 
 import difflib
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,6 +21,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE))
+import serve  # noqa: E402
 import validate  # noqa: E402
 
 BEAT = re.compile(r"^-\s+(\d{1,2}):(\d\d)\s+\(([^)/]+?)(?:/([^)]+))?\)\s*(.*)$")
@@ -99,18 +101,55 @@ def parse_metric(text):
     return {"name": name, "value": raw}
 
 
+KEEPER_DIR = HERE / "keeper"
+
+
+def identity(path):
+    """(st_dev, st_ino) of a path, symlinks followed, or None: the same folder however its name is spelt or cased."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def confined(src):
+    """True when a resolved path lies inside the work folder and outside its private/ and live/keeper/ folders.
+    Decided by identity, not spelling: on a case-insensitive or normalising volume live/KEEPER/ is live/keeper/."""
+    chain = {identity(p) for p in src.parents} - {None}
+    protected = {identity(ROOT / "private"), identity(KEEPER_DIR)} - {None}
+    return identity(ROOT) in chain and not chain & protected and not validate.private_path(src, ROOT.resolve())
+
+
 def thumb(path, hhmm, day, make):
-    """Return an `images` entry for [img: path | caption], or (None, reason)."""
-    src = ROOT / path
-    if not validate.safe_image_path(path) or validate.private_path(src, ROOT):
+    """Return an `images` entry for [img: path | caption], or (None, reason).
+
+    Naming a file in a lead-log [img:] line is the act that publishes it. The source must resolve (symlinks followed) to a
+    regular file inside the work folder, outside any `private` folder and outside live/keeper (checked by folder identity,
+    so another spelling of a protected folder is still refused), and it is read only through that resolved path.
+    `full` is set only when serve.py would answer that exact file (serve.image_route and serve.servable, the server's own
+    rules); otherwise the beat shows the thumbnail alone, so no link points at a file the server would refuse.
+    """
+    if not validate.safe_image_path(path):
         return None, f"refused image {path}"
+    try:
+        src = (ROOT / path).resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None, f"missing image {path}"
+    if not confined(src):
+        return None, f"refused image {path} (resolves outside the work folder, into private/ or into live/keeper/)"
     if not src.is_file():
         return None, f"missing image {path}"
-    fp = hashlib.sha1(f"{path}|{day}|".encode() + src.read_bytes()).hexdigest()[:12]
-    rel = f"live/thumbs/{hhmm}-{src.stem}-{fp}.jpg"
+    route = serve.image_route("/" + path)
+    served = bool(route) and serve.servable(ROOT, route[0])
+    full = {"full": path} if served else {}
+    data = src.read_bytes()
+    fp = hashlib.sha1(f"{path}|{day}|".encode() + data).hexdigest()[:12]
+    stem = re.sub(r"[^A-Za-z0-9._-]", "-", Path(path).stem).strip(".-")[:60] or "img"
+    rel = f"live/thumbs/{hhmm}-{stem}-{fp}.jpg"
     out = ROOT / rel
     if out.exists() or not make:
-        return {"path": rel, "full": path}, None
+        return {"path": rel, **full}, None
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         if shutil.which("sips") and sys.platform == "darwin":
@@ -121,10 +160,12 @@ def thumb(path, hhmm, day, make):
                 im = im.convert("RGB")
                 im.thumbnail((640, 640))
                 im.save(out, "JPEG", quality=85)
-        return {"path": rel, "full": path}, None
+        return {"path": rel, **full}, None
     except Exception:
         out.unlink(missing_ok=True)
-        return {"path": path}, None
+        if served:
+            return {"path": path}, None
+        return None, f"could not make a thumbnail of {path}"
 
 
 def not_after(start, stamp):
@@ -415,8 +456,49 @@ def clip(text, n):
     return text if len(text) <= n else text[:n - 1].rstrip() + "…"
 
 
-def render(label, patch, unparsed, notes):
-    """Compact draft for the keeper model."""
+def has_draft(patch):
+    """True when a parse produced something for patch.py {"draft": true} to apply (collect.py stages draft.json then)."""
+    return bool(patch.get("events")) or any(patch.get(k) for k in ("edit", "metrics", "chapters", "headline", "run", "addLanes"))
+
+
+EVENT_CLASS, NOISE_CLASS = "event", "noise"
+NOISE_RULE = "a line with no letter or digit, such as a ---- separator"
+CLASS_RULE = 'The class is the word before the first "|"; the rest of the row is the line itself (cut at 300 characters), never a class.'
+
+
+def is_noise(line):
+    """The one definition of noise among UNPARSED lines (NOISE_RULE): no letter or digit in any script. The keeper brief
+    defers to the class this prints before every line, so the printed hint and the brief always agree."""
+    return not any(c.isalnum() for c in line)
+
+
+def unparsed_lines(unparsed):
+    """UNPARSED lines as printed: every row starts with its class, event or noise, then " | " and the line cut at 300
+    characters, so nothing a line says can pass for its class (a line that starts "(noise)" is still an event row)."""
+    return [f"  {NOISE_CLASS if is_noise(l) else EVENT_CLASS} | {clip(l, 300)}" for l in unparsed]
+
+
+def unparsed_next(unparsed, staged):
+    """The NEXT line under UNPARSED. Event rows always become events, draft or no draft; noise rows never do, so a pass
+    whose UNPARSED rows are all noise has nothing to add from them and {} is right when nothing else is printed."""
+    if all(is_noise(l) for l in unparsed):
+        return (f"NEXT every UNPARSED row is classed {NOISE_CLASS} ({NOISE_RULE}): nothing to add for them. "
+                + ("Send the draft as below; it moves the cursor past them." if staged else
+                   "Send {} unless something else in this pass needs a patch; it moves the cursor past them."))
+    text = (f'NEXT turn every UNPARSED row classed {EVENT_CLASS} into an ordinary event in "events" of this same patch; '
+            f'skip only rows classed {NOISE_CLASS} ({NOISE_RULE}). {CLASS_RULE} '
+            'The patch moves the cursor past them all, so they never come back.')
+    return text if staged else text + ' There is no draft: leave out "draft". Not {}: it would drop these lines.'
+
+
+def render(label, patch, unparsed, notes, staged=True):
+    """Compact draft for the keeper model. With staged=False there is no draft to apply: only notes and UNPARSED lines print,
+    never a `DRAFT from` heading (it tells the keeper to send {"draft": true})."""
+    if not staged:
+        out = ["  note: " + n for n in notes]
+        if unparsed:
+            out += [f"UNPARSED from {label}, no draft:"] + unparsed_lines(unparsed) + [unparsed_next(unparsed, staged=False)]
+        return "\n".join(out)
     meta = patch.get("meta") or {}
     events = patch.get("events", [])
     out = [f'DRAFT from {label}: {len(events)} beat{"" if len(events) == 1 else "s"} (patch.py applies it with {{"draft": true}}; fill only corrections or missing links)']
@@ -471,7 +553,7 @@ def render(label, patch, unparsed, notes):
     for n in notes:
         out.append("  note: " + n)
     if unparsed:
-        out += ["UNPARSED (handle by hand):"] + ["  " + clip(l, 300) for l in unparsed]
+        out += ["UNPARSED:"] + unparsed_lines(unparsed) + [unparsed_next(unparsed, staged=True)]
     if events:
         out.append('NEXT if accurate and complete send {"draft": true}. For corrections use '
                    '{"draft": true, "fill": {"d1": {"title": "…"}}}. Keep [from] links unless wrong. '
@@ -500,7 +582,7 @@ def main():
     key, path = lead
     lines = complete_lines(path.read_text(errors="replace"))
     try:
-        feed = json.loads((HERE / "events.json").read_text())
+        feed = json.loads((HERE / "events.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         feed = {}
     state = {}
@@ -512,7 +594,7 @@ def main():
         state = old.get("ingest", {})
         new = [l for l, _ in collect.new_lines(lines, old.get("files", {}).get(key, {}))]
     patch, unparsed, notes, _ = parse(new, split_header(lines), feed, cfg, state, thumbs=False)
-    print(render(key, patch, unparsed, notes))
+    print(render(key, patch, unparsed, notes, staged=has_draft(patch)) or "no draft and nothing unparsed")
     print(f"\n{len([l for l in new if BEAT.match(l)])} beat lines read, {len(patch.get('events', []))} events, {len(unparsed)} unparsed")
 
 
