@@ -16,6 +16,8 @@ These skills are modified versions of skills the author uses day to day, adapted
 
 Fifteen hours of agents on a racing game, told in 90 seconds. `run-film` made this film, partly from the page it shows. A small model and a middle one told those 15 hours for US$0.27; recording them took no tokens. Following a run live costs more, here about 16 cents an hour, because the page is then redrawn about once an hour.
 
+https://github.com/user-attachments/assets/5b0a4216-9591-454c-ba47-53071ebf44d9
+
 How the two fit together:
 
 1. A recorder follows the run: the sessions of Claude Code, Codex or T3 Code, their helpers, commits and checks, and the pictures, clips and sounds in the run's own folders. It is a script, so it costs nothing, and the backup stays when an agent cleans up after itself.
