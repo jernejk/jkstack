@@ -3,7 +3,7 @@
    Any of them may be missing: the page then shows what the others and the feed can say. init.py puts this file into the page. */
 (() => {
   const { $, $$, esc, KIND, ICON, glyph, fmt, copy, toast, askCard, state, thumb } = LT;
-  const S = { kind: 'all', all: false, minutes: 30, evo: {}, auto: {}, side: {}, box: null };
+  const S = { kind: 'all', all: false, team: false, minutes: 30, evo: {}, auto: {}, side: {}, box: null };
   const calm = matchMedia('(prefers-reduced-motion:reduce)');
   let R, B, F, P, M, byId, sig, watchers = [], timers = [];
 
@@ -335,18 +335,22 @@ ${K.length > 2 ? `<div class="ov-fl" role="group" aria-label="Show">${K.map(([k,
 <div class="ov-made">${cut.map(tile).join('')}</div>${list.length > cut.length ? `<p class="ov-links"><button class="btn" data-act="ov-all">Show all ${list.length}</button></p>` : ''}</section>`;
   }
   function lanes() {
-    const ls = arr(P.lanes), beat = P.beat;
-    if (!ls.length || !beat || !beat.lanes) return '';
+    const every = arr(P.lanes), beat = P.beat;
+    if (!every.length || !beat || !beat.lanes) return '';
+    // A long run has dozens of helpers. The lead, those at work and those that stopped stay, and of the others the five latest and the eight longest. One press shows them all.
+    const stays = every.filter(l => l.lead || /^(running|failed)$/.test(l.state)), others = every.filter(l => !stays.includes(l)), most = (of, n) => [...others].sort((a, b) => of(b) - of(a)).slice(0, n);
+    const kept = new Set([...stays, ...most(l => T(l.start) || 0, 5), ...most(l => T(l.end) - T(l.start) || 0, 8)]);
+    const ls = S.team || every.length - kept.size < 4 ? every : every.filter(l => kept.has(l)), rest = every.length - ls.length;
     const n = Math.max(1, ...Object.values(beat.lanes).map(b => b.length)), from = beat.from * 1e3, step = beat.step * 1e3, end = from + n * step, X = t => Math.max(0, Math.min(100, (t - from) / (end - from) * 100)), mx = Math.max(1, ...Object.values(beat.lanes).flat());
     const marks = [...new Set(calls().map(c => c.t).filter(Boolean))].map(t => `<span class="ov-you" style="left:${X(t)}%"></span>`).join('');
     const hours = (end - from) / 36e5, gap = [1, 2, 3, 6, 12, 24, 48].find(g => hours / g <= 7) || 72, ax = [];
     if (hours < 1.6) ax.push(from, (from + end) / 2, end); else for (let t = Math.ceil(from / 36e5) * 36e5; t <= end; t += gap * 36e5) ax.push(t);
-    return `<section class="ov-s wide" id="ov-lanes">${head({ title: done() ? 'Who worked when' : 'Who is working on what' })}
+    return `<section class="ov-s wide" id="ov-lanes">${head({ title: done() ? 'Who worked when' : 'Who is working on what' }, rest ? `<span class="mut num">${ls.length} of ${every.length} shown</span>` : '')}
 <p class="ov-key"><span><i style="--c:var(--live)"></i>working now</span><span><i style="--c:var(--accent)"></i>finished</span>${ls.some(l => l.state === 'failed') ? '<span><i style="--c:var(--k-fail)"></i>stopped with an error</span>' : ''}${marks ? '<span><i class="dm" style="--c:var(--k-nudge)"></i>a message from you</span>' : ''}<span class="dim">stronger colour means more happened</span></p>
 <div class="ov-lanes">${ls.map(l => { const b = beat.lanes[l.id] || [], cls = l.state === 'running' ? 'run' : l.state === 'failed' ? 'failed' : '', now = l.now ? gist(l.now.text, 190) : '';
-      return `<div class="ov-ln ${cls}"><div class="nm"><b>${esc(l.short || l.name || l.id)}</b><small class="num">${[l.model ? esc(model(l.model)) : '', l.start ? (l.state === 'running' && !done() ? LT.since(T(l.start)) : mins(((T(l.end) || T(P.run.last)) - T(l.start)) / 6e4)) : '', l.commits ? plural(l.commits, 'commit') : ''].filter(Boolean).join(' · ')}</small></div>
-<div class="st" title="${esc(l.name || '')}">${b.map((v, i) => v ? `<i style="left:${(i / n * 100).toFixed(2)}%;width:max(2px,${(100 / n).toFixed(2)}%);opacity:${(.28 + .72 * Math.sqrt(v / mx)).toFixed(2)}"></i>` : '').join('')}</div>${cls === 'run' && now ? `<p>${esc(now)}</p>` : cls === 'failed' ? `<p class="bad">Stopped: ${esc(txt(l.why) || 'an error')}</p>` : ''}</div>`; }).join('')}
-<div class="ov-axis num">${ax.map(t => `<span style="left:${X(t)}%">${hours > 30 ? fmt.dayTime(t) : fmt.time(t)}</span>`).join('')}</div><div class="ov-lines"></div></div></section>`.replace('<div class="ov-lines"></div>', marks ? `<div class="ov-over" data-over>${marks}</div>` : '');
+      return `<div class="ov-ln ${cls}"><div class="nm"><b>${esc(l.short || l.name || l.id)}</b><small class="num">${[l.model ? esc(model(l.model)) : '', l.start ? (l.state === 'running' && !done() ? LT.since(T(l.start)) : mins(((T(l.end) || T(P.run.last)) - T(l.start)) / 6e4)) : '', l.commits ? plural(l.commits, 'commit') : '', cls === 'failed' ? `<span class="bad">stopped: ${esc(txt(l.why) || 'an error')}</span>` : ''].filter(Boolean).join(' · ')}</small></div>
+<div class="st" title="${esc(l.name || '')}">${b.map((v, i) => v ? `<i style="left:${(i / n * 100).toFixed(2)}%;width:max(2px,${(100 / n).toFixed(2)}%);opacity:${(.28 + .72 * Math.sqrt(v / mx)).toFixed(2)}"></i>` : '').join('')}</div>${cls === 'run' && now ? `<p>${esc(now)}</p>` : ''}</div>`; }).join('')}
+<div class="ov-axis num">${ax.map(t => `<span style="left:${X(t)}%">${hours > 30 ? fmt.dayTime(t) : fmt.time(t)}</span>`).join('')}</div><div class="ov-lines"></div></div>${rest ? `<p class="ov-links"><button class="btn" data-act="ov-team">Show all ${every.length}</button></p>` : ''}</section>`.replace('<div class="ov-lines"></div>', marks ? `<div class="ov-over" data-over>${marks}</div>` : '');
   }
   function chapters() {
     const cs = R.chapters.filter(c => c.id !== '_');
@@ -471,6 +475,7 @@ ${links.length > 3 ? `<nav class="ov-nav" aria-label="On this page">${links.map(
     if (a === 'ov-copy') return void copy(t.dataset.say).then(ok => toast(ok ? 'Copied. Paste it in the thread.' : 'Copying is blocked here. Select the text instead.'));
     if (a === 'ov-min') { S.minutes = +t.dataset.m; S.touched = true; const c = t.closest('.ov-opt'); $$('.ov-mins button', c).forEach(b => b.setAttribute('aria-pressed', b === t)); $('[data-act="ov-copy"]', c).dataset.say = STOP(S.minutes); return; }
     if (a === 'ov-kind' || a === 'ov-all') { if (a === 'ov-all') S.all = true; else { S.kind = t.dataset.k; S.all = false; } const y = scrollY; $('#ov-made', B).outerHTML = made(); scrollTo(0, y); return; }
+    if (a === 'ov-team') { S.team = true; const y = scrollY; $('#ov-lanes', B).outerHTML = lanes(); place(); scrollTo(0, y); return; }
     if (a === 'ov-evo') { S.evo[t.dataset.id] = +t.dataset.n; const el = t.closest('[data-evo]'), b = block(t.dataset.id, 'evolution'), x = $('.ov-film', el).scrollLeft; el.innerHTML = evo(b.id, arr(b.frames).filter(f => f && media(f.media))); $('.ov-film', el).scrollLeft = x; $$('.ov-film button', el)[S.evo[b.id]].focus({ preventScroll: true }); return; }
     if (a === 'ov-side') { S.side[t.dataset.id] = t.dataset.k; const el = t.closest('[data-dia]'); drawDiagram(el, block(t.dataset.id, 'diagram')); return; }
     if (a === 'ov-go') { ev.preventDefault(); document.getElementById(t.dataset.id)?.scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' }); return; }

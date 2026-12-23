@@ -680,7 +680,18 @@ def hostile_page(browser, work):
         served["front"], served["pulse"] = earlier, {**whole["pulse"], "lanes": [*whole["pulse"]["lanes"], *more]}
         look()
         assert says in reads(".ov-since"), (says, reads(".ov-since"))
-    assert reads(".ov-ln.failed > p") == "Stopped: usage limit" and "stopped with an error" in reads("#ov-lanes .ov-key"), reads("#ov-lanes")
+    assert reads(".ov-ln.failed .nm small").endswith("· stopped: usage limit") and "stopped with an error" in reads("#ov-lanes .ov-key"), reads("#ov-lanes")
+    # Of dozens of helpers the page shows those at work, those that broke off, the latest and the longest. One press shows the others, and they stay.
+    ran = lambda n, minutes, state="done": {"id": f"h{n}", "name": f"Helper {n}", "state": state, "start": stamp(now - timedelta(minutes=250 - n)), "end": None if state == "running" else stamp(now - timedelta(minutes=250 - n - minutes))}
+    crowd, named = [whole["pulse"]["lanes"][0], ran(0, 1, "failed"), *(ran(n, 30 - n) for n in range(1, 23)), ran(249, 1, "running")], lambda: [b.inner_text() for b in page.locator(".ov-ln .nm b").all()]
+    served["pulse"] = {**whole["pulse"], "lanes": crowd}
+    look()
+    assert named() == ["Lead", *(f"Helper {n}" for n in (*range(9), *range(18, 23), 249))] and "16 of 25 shown" in reads("#ov-lanes .ov-h"), (named(), reads("#ov-lanes .ov-h"))
+    page.get_by_role("button", name="Show all 25").click()
+    for _ in "again":
+        assert len(named()) == 25 and "shown" not in reads("#ov-lanes .ov-h") and not page.get_by_role("button", name="Show all 25").count(), named()
+        assert page.evaluate("Math.abs(document.querySelector('[data-over]').getBoundingClientRect().bottom - document.querySelector('.ov-axis').getBoundingClientRect().top) < 2"), "the owner's messages run through every row"
+        look()
     ended = {**whole["pulse"]["run"], "state": "done", "end": stamp(now)}
     for run, pill, eye in (({**ended, "stopped": "usage limit"}, "Stopped usage limit", "Stopped: usage limit"), (ended, "Finished", "The result")):
         served["front"], served["pulse"] = front, {**whole["pulse"], "run": run}
@@ -697,7 +708,7 @@ def hostile_page(browser, work):
     says = page.locator("#ov-made").inner_text()
     assert "6 files not backed up: 4 outside its folders, 2 over the size limits" in says, says
     context.close()
-    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), an outlook that has run out gives way, what broke off is not called finished, and files left alone are counted without a picture")
+    print(f"PASS no field of the recorder's or the teller's files runs anything ({len(fields)} fields), an outlook that has run out gives way, what broke off is not called finished, dozens of helpers fold, and files left alone are counted without a picture")
 
 
 def main():
