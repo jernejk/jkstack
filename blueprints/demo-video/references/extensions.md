@@ -54,8 +54,7 @@ the mode's target.
 A previously-on or research episode can start from a [live-timeline](../../../skills/live-timeline/SKILL.md) feed. Take
 the events since the last episode; chapters become parts; results, breakthroughs and dead ends become scenes;
 image snapshots become stills; blockers become the open thread. Every scene still needs a claim-table row,
-because a feed entry is a note about evidence, not the evidence. For a recap of about a minute, let
-[run-film](../../../skills/run-film/SKILL.md) draft and render it.
+because a feed entry is a note about evidence, not the evidence.
 
 ## Journey films
 

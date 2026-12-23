@@ -88,9 +88,6 @@ first) and Motion Canvas (TypeScript scenes) have their own scene models; the co
 [composer](references/composer.md) translates to them. Browser automation such as Playwright drives
 capture. FFmpeg encodes, mixes and measures. Pin renderer versions and turn off telemetry where offered.
 
-For a film of about a minute from an agent's run, the [run-film](../../skills/run-film/SKILL.md) skill in
-this pack already does the drafting, rendering, sound and checks. Use this blueprint for the rest.
-
 ## 5. Authority
 
 Making a film authorises local capture, composition and verification. It does not authorise uploads,
