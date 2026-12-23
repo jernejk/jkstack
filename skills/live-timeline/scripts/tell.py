@@ -98,7 +98,7 @@ FIRST = "There is no page yet. Write all of it: hero, outlook, a call for every 
 NAMELESS = "The hero has no \"name\" yet: add what the work itself is called, a word or three."
 AGAIN = ("Patch the page: what is new since the last telling (marked *), what is no longer true, and what can now be shown better. Merge by id and leave out whatever stays the same. "
          "Always look at the outlook again while the work runs. Add, replace or remove a block when the story changed.")
-LAST = ("The work is finished and this is the last telling, so the page has to stand on its own. Send every part that should change: a hero with the result, a call for every message of the owner "
+LAST = ("The work is over and this is the last telling, so the page has to stand on its own. Send every part that should change: a hero with the result, a call for every message of the owner "
         "with what it changed, the six to ten blocks that tell how it got there, an \"open\" block, captions, order; \"remove\" what only mattered while it ran. Set \"outlook\": null. "
         "Also send \"story\": {\"digest\": [\"up to three sentences\"], \"chapters\": {\"c1\": \"what this chapter settled, 300 characters at most\"}}.")
 
@@ -182,7 +182,7 @@ class Refused(Failed):
 def no_answer(why, use, otherwise):
     """The error of a call without an answer, in the provider's own words. An answer that broke off halfway did spend something."""
     why = str(why or "").strip()[-400:] or otherwise
-    taken = use or record.readers.cause(why) in ("an error", "context full") or re.search(r"\bstream\b", why, re.I)
+    taken = use or record.readers.cause(why) in ("an error", "context full") or re.search(r"\bstream\b|\btimed?.?out\b", why, re.I)
     return (Failed if taken else Refused)(why, use)
 
 
@@ -442,7 +442,7 @@ def teller_prompt(s, pulse, t, rows, deep):
     guides = [(HERE / "work" / f"{x}.md").read_text(encoding="utf-8") for x in names if (HERE / "work" / f"{x}.md").is_file()]
     system = TELLER + (HERE / "FRONT.md").read_text(encoding="utf-8") + "\n\n" + "\n\n".join(guides)
     p, age = pulse["pace"], (datetime.fromisoformat(pulse["run"]["last"]) - datetime.fromisoformat(pulse["run"]["start"])).total_seconds() / 60
-    lines = ["<run>", f"{story['run'].get('title')}. Started {local(pulse['run']['start'])}; {'finished' if over else 'last activity'} {local(pulse['run']['last'])}, after {record.pace.dur(age)}."]
+    lines = ["<run>", f"{story['run'].get('title')}. Started {local(pulse['run']['start'])}; {'stopped' if pulse['run'].get('stopped') else 'finished' if over else 'last activity'} {local(pulse['run']['last'])}, after {record.pace.dur(age)}."]
     if pulse["run"].get("stopped"):
         lines.append(f"The lead did not finish: it broke off ({pulse['run']['stopped']}). Say in the headline that the work stopped, and in the open points what is not done.")
     if not over:

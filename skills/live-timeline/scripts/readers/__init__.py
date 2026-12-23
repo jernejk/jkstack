@@ -51,9 +51,9 @@ def met(me, model):
 
 
 CAUSES = (("usage limit", r"usage.?limit|hit your (\w+ )?limit|limit reached|quota|credit balance|spend\w* limit"), ("rate limit", r"rate.?limit|too many requests|\b429\b"),
-          ("not signed in", r"\bauthenti\w+|unauthori[sz]ed|\bsign(ed)? in\b|\blog(ged)? ?in\b|api key|\b401\b"), ("context full", r"context.?(window|length)|too long"),
+          ("not signed in", r"\bauthenti\w+|unauthori[sz]ed|\bsign(ed)? in\b|\blog(ged)? ?in\b|api key|\b401\b"), ("context full", r"context.?(window|length)|\bis too long"),
           ("provider overloaded", r"at capacity|overloaded|\b(500|502|503|504|529)\b"),
-          ("connection lost", r"transport.?error|connect(ion|ed)?\b|network|ENOTFOUND|ECONN|error sending request|could not resolve|reach the api|stream\b.*closed"))
+          ("connection lost", r"transport.?error|connect(ion|ed)?\b|network|\btimed?.?out\b|ENOTFOUND|ECONN|error sending request|could not resolve|reach the api|stream\b.*closed"))
 
 
 def cause(*said):

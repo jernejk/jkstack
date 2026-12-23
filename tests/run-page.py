@@ -290,12 +290,15 @@ class RunPage(unittest.TestCase):
             state = lambda: (self.load(work, "pulse.json")["run"].get("stopped"), self.load(work, "events.json")["headline"]["status"]["text"])
             self.assertEqual(state(), (why, f"Stopped: {why}"))
             self.assertNotIn("/login", " ".join(r["x"] for r in self.signals(work)), "the harness said that, not the agent")
+            asked = self.inside(work, "p = tell.Pass(); print(tell.teller_prompt(p.s, p.pulse, p.book, p.rows, True)[1])").stdout
+            self.assertRegex(asked, rf"; stopped .*\n.*it broke off \({why}\)", "the model that writes the page is told, too")
             on()
             self.live(work, "record.py")
             self.assertEqual(state(), (None, "Finished"), "it went on and came to its end")
         said = {"You've hit your limit · resets 8am": "usage limit", "Your credit balance is too low": "usage limit", "429 Too Many Requests": "rate limit", "Invalid API key · Please run /login": "not signed in",
                 "Prompt is too long": "context full", "API Error: 529 Overloaded": "provider overloaded", "error sending request for url (https://example.org/)": "connection lost",
-                "stream disconnected before completion: Transport error": "connection lost", "assigning a signing key failed": "an error", "exit status 1": "an error", "": "an error"}
+                "stream disconnected before completion: Transport error": "connection lost", "API Error: Request timed out.": "connection lost",
+                "the command took too long": "an error", "assigning a signing key failed": "an error", "exit status 1": "an error", "": "an error"}
         self.assertEqual(self.inside(work, f"print([record.readers.cause(x) for x in {list(said)!r}])").stdout.strip(), str(list(said.values())))
 
     def test_only_news_is_read_and_nothing_is_told_twice(self):
@@ -925,6 +928,8 @@ class RunPage(unittest.TestCase):
             self.config(work, tell={**self.load(work, "keeper/config.json")["tell"], "teller": {"codex": "sol", "claude": "sonnet"}[name]})
             self.assertIn("0 beats", self.live(work, "tell.py", "--deep").stdout)
             self.assertEqual(([c["what"] for c in book()["calls"]], book()["redraws"], asked()), (["scout"], [], 4), "a refused redraw is not one of the day's")
+        late = [(limit, {}), ("API Error: Request timed out.", {}), ("stream disconnected before completion: Transport error", {}), (limit, {"in": 900, "out": 40})]
+        self.assertEqual(self.inside(work, f"print(*[type(tell.no_answer(why, use, '')).__name__ for why, use in {late!r}])").stdout.split(), ["Refused", "Failed", "Failed", "Failed"], "what may have been spent is booked")
 
     def test_the_last_telling_is_tried_again_but_not_for_ever(self):
         path = self.claude()
