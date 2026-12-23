@@ -371,10 +371,11 @@ def apply(patch, lenient=False, by=None):
         return errors, notes
     m = vault.load()
     if m["items"]:
-        ready = {i["id"] for i in vault.refresh(m, want=used(front), auto=(validate.config().get("record") or {}).get("show", 24))}
+        try:
+            ready = {i["id"] for i in vault.refresh(m, want=used(front), auto=(validate.config().get("record") or {}).get("show", 24), need=() if lenient else used(patch))}
+        except vault.Lost as exc:
+            return [f"{exc}: could not be prepared for the page, so nothing was changed. Is ffmpeg installed, and does the file play?"], notes
         lost = [i for i in used(front) if i not in ready]
-        if lost and not lenient and set(lost) & set(used(patch)):
-            return [f"{', '.join(lost)}: could not be prepared for the page, so nothing was changed. Is ffmpeg installed, and does the file play?"], notes
         if lost:
             notes.append(f"not on the page, because it could not be prepared: {', '.join(lost)}")
     validate.put(FRONT, json.dumps(front, ensure_ascii=False, indent=1) + "\n")

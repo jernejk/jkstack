@@ -475,12 +475,12 @@ def teller_prompt(s, pulse, t, rows, deep):
         ids = " ".join(re.findall(r"media/(a\d+)-", json.dumps(e.get("images") or [])))
         lines.append(f"- {new}{local(e['time'])} {e['kind']}{'!' if e['importance'] == 3 else ''}: {e['title']}. {e['summary']}" + (f" Why: {e['why']}" if e.get("why") else "") + (f" [{cause}]" if cause else "") + (f" [{ids}]" if ids else ""))
     lines.append("</story>")
-    if mode != "again":
-        ends = [r for r in rows if r["k"] == "end" and r.get("x")]
-        latest = {r["lane"]: r for r in ends}
-        whose = lambda r: s["lanes"].get(r["lane"]) or {}
-        # The lead's last report closes with what it asks the owner, so its end is as much worth as its start.
+    whose = lambda r: s["lanes"].get(r["lane"]) or {}
+    latest = {r["lane"]: r for r in rows if r["k"] == "end" and r.get("x") and (mode != "again" or whose(r).get("lead"))}
+    if latest:
+        # The lead's last report closes with what it asks the owner, so its end is as much worth as its start, and it counts while the run goes on.
         lines += ["<reports>", *(f"- {local(r['t'])} {'the lead' if whose(r).get('lead') else whose(r).get('short') or r['lane']}: {feed.squash(record.ends(r['x'], 4000 if whose(r).get('lead') else 900), 4100)}" for r in list(latest.values())[-14:]), "</reports>"]
+    if mode != "again":
         runs = [c for c in s["checks"] if c.get("pass")]
         if len(runs) > 2:
             step = max(1, len(runs) // 16)

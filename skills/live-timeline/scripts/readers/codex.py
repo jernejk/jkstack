@@ -49,7 +49,7 @@ def children(path, tid, seen):
         info = meta(other)
         source = info.get("source") if isinstance(info.get("source"), dict) else {}
         spawn = ((source.get("subagent") or {}) if isinstance(source.get("subagent"), dict) else {}).get("thread_spawn") or {}
-        if spawn.get("parent_thread_id") == tid:
+        if tid and spawn.get("parent_thread_id") == tid:  # a session without an id has no children that anybody could tell from strangers
             yield other, spawn.get("agent_nickname") or spawn.get("agent_role") or "agent"
 
 

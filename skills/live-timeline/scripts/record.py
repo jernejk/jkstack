@@ -670,8 +670,10 @@ def renumber(before):
         book, after = validate.kept(path) or {}, rows()
         for key in ("read", "whole"):
             if isinstance(book.get(key), int) and not isinstance(book[key], bool) and book[key]:
-                t = max((r["t"] for r in before if r["n"] <= book[key]), key=pace.at, default=None)
-                book[key] = max((r["n"] for r in after if t and pace.at(r["t"]) <= pace.at(t)), default=0)
+                read = [pace.at(r["t"]) for r in before if r["n"] <= book[key]]
+                t = max(read, default=0)
+                same = [r["n"] for r in after if pace.at(r["t"]) == t][:read.count(t)]  # several can fall into one second, and not all of them were read
+                book[key] = max([r["n"] for r in after if pace.at(r["t"]) < t] + same, default=0)
         if book:
             jsave(path, book)
 

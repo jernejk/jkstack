@@ -106,8 +106,9 @@ def build(s, data, hide=lambda v: v):
             continue
         begin, ended, last = known.get(f"lane:{lid}"), known.get(f"end:{lid}"), s["now"].get(lid) or {}
         # It can start and end another turn between two passes. Then it has said more since and ended later than was told, or it ended in another way.
-        closed, how, said = events.get(ended), (events.get(begin) or {}).get("state"), known.get(f"said:{lid}")
-        more = not busy and closed and (said and last.get("t") != said and lane.get("end") and at(lane["end"]) > at(closed["time"]) or how in ("done", "failed") and how != lane["state"])
+        closed, how, word = events.get(ended), (events.get(begin) or {}).get("state"), last.get("t")
+        spoke = closed and word and (word != known[f"said:{lid}"] if f"said:{lid}" in known else at(word) > at(closed["time"]))
+        more = not busy and closed and (spoke and lane.get("end") and at(lane["end"]) > at(closed["time"]) or how in ("done", "failed") and how != lane["state"])
         if begin is None or (ended and (busy or more)):
             again, ended = begin is not None, None
             begin = add(f"lane:{lid}", also={f"end:{lid}": None}, time=last.get("t") if again else lane["start"], lane=lid, kind="start", importance=1, state="running" if busy else lane["state"],

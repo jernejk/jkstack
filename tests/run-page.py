@@ -211,6 +211,13 @@ class RunPage(unittest.TestCase):
         self.assertEqual((pulse["run"]["state"], pulse["lanes"][0]["model"], pulse["counts"]["commits"]), ("done", "gpt-6.2-sol", 1))
         self.assertEqual(pulse["you"][0]["text"], "Find out why the import is slow.")
 
+    def test_a_codex_session_without_an_id_brings_no_strangers(self):
+        self.codex()
+        path = next((self.home / ".codex").rglob("*.jsonl"))
+        path.with_name(path.name.replace("rollout-", "rollout-0")).write_text(json.dumps({"timestamp": at(0), "type": "session_meta", "payload": {"cwd": "/elsewhere"}}) + "\n")
+        work, _ = self.init("claude:" + str(self.claude()))
+        self.assertEqual(self.inside(work, f"from pathlib import Path\nfrom readers import codex\nprint(list(codex.children(Path({str(path)!r}), None, {{}})))").stdout.strip(), "[]")
+
     def test_a_t3_thread_brings_its_children_and_its_open_question(self):
         root = self.t3()
         work, out = self.init(f"t3:{root}")
@@ -1219,6 +1226,17 @@ print("passes:", len(passes))""").stdout
         self.assertIn("again", " ".join(told()))
         self.live(work, "record.py")
         self.assertEqual(len(told()), len(first) + 2, "and not with every pass")
+        state = self.load(work, "keeper/record.json")
+        for gone in (lambda: state["feed"].update({"said:review-home": None}), lambda: state["feed"].pop("said:review-home")):  # it ended without a word, or before this was noted
+            gone()
+            (work / "live/keeper/record.json").write_text(json.dumps(state))
+            was = len(told())
+            minute = 40 + was
+            self.goes_on(path.with_suffix("") / "subagents/agent-a1.jsonl", (minute, "user", "And again."), self.says(minute + 1, "Nothing is left."))
+            self.live(work, "record.py")
+            self.live(work, "record.py")
+            self.assertEqual(len(told()), was + 2)
+            state = self.load(work, "keeper/record.json")
 
     def test_a_long_question_is_closed_by_its_answer(self):
         path = self.claude()
@@ -1238,6 +1256,10 @@ print("passes:", len(passes))""").stdout
         work, _ = self.init("claude:" + str(path))
         asked = self.inside(work, "p = tell.Pass(); print(tell.teller_prompt(p.s, p.pulse, p.book, p.rows, True)[1])").stdout
         self.assertRegex(asked, r"the lead: The page is ready\..*\[…\].*Which name do you want on the button\?")
+        self.live(work, "front.py", input=json.dumps({"hero": {"headline": "The page is ready"}, "blocks": [{"id": "open", "type": "open", "title": "Still open", "items": [{"text": "A real phone", "kind": "unknown"}]}]}))
+        again = self.inside(work, "p = tell.Pass(); p.pulse['run']['state'] = 'running'; out = tell.teller_prompt(p.s, p.pulse, p.book, p.rows, False); print(out[4], out[1])").stdout
+        self.assertRegex(again, r"^again ", "a page that is there is only brought up to date")
+        self.assertIn("Which name do you want on the button?", again, "and it hears what the lead asks while the run goes on")
         self.assertIn("Which name do you want on the button?", self.live(work, "record.py", "--digest", "9000").stdout)
 
     def test_reading_again_keeps_what_was_told(self):
@@ -1253,6 +1275,9 @@ print("passes:", len(passes))""").stdout
         book, rows = self.load(work, "keeper/tell.json"), self.signals(work)
         self.assertGreater(len(rows), read)
         self.assertEqual((book["read"], book["whole"], len(book["calls"])), (len(rows), len(rows), 1), "all of it is older than the last thing that was read")
+        same = "record.renumber([{'n': 1, 't': 'T1'}, {'n': 2, 't': 'T2'}, {'n': 3, 't': 'T2'}])".replace("T1", at(1)).replace("T2", at(2))
+        done = self.inside(work, f"record.jsave(record.KEEPER / 'tell.json', {{'read': 2}}); record.rows = lambda after=0: [{{'n': 1, 't': '{at(1)}'}}, {{'n': 2, 't': '{at(2)}'}}, {{'n': 3, 't': '{at(2)}'}}]; {same}; print(record.jload(record.KEEPER / 'tell.json', {{}})['read'])").stdout
+        self.assertEqual(done.strip(), "2", "the other news of the same second is still unread")
 
     def test_a_private_word_leaves_the_first_lines_of_a_page(self):
         deny, work = self.base / "deny.txt", self.base / "starter"
@@ -1270,6 +1295,13 @@ print("passes:", len(passes))""").stdout
         clean()
         code = "import json; v, c = record.validate, {'deny': {'phrases': ['r2']}}; print(json.dumps([v.hider(c)({'title': 'r2', 'media': ['r2']}), sorted(v.denied({'title': 'r2'}, c)), sorted(v.denied({'media': ['r2']}, c))]))"
         self.assertEqual(json.loads(self.inside(work, code).stdout), [{"title": "•••", "media": ["r2"]}, ["r2"], []], "a word that looks like one of our ids is still a word")
+        code = "import json; v, c = record.validate, {'deny': {'phrases': ['e1234']}}; print(json.dumps(v.hider(c)({'after': 'e1234', 'proof': 'e1234', 'keyBeats': ['e1234'], 'eventId': 'e1234'})))"
+        self.assertEqual(json.loads(self.inside(work, code).stdout), {"after": "•••", "proof": "•••", "keyBeats": ["e1234"], "eventId": "e1234"}, "text in a block goes, a reference stays")
+        for broken in (lambda: own.unlink(), lambda: (work / "live/keeper/config.json").write_text("{")):  # the list is away for a while; the config was damaged
+            broken()
+            before = sorted(p.name for p in work.iterdir())
+            self.assertNotEqual(run(sys.executable, SKILL / "scripts/init.py", work, "--no-t3", "--force", env=self.env, ok=False).returncode, 0)
+            self.assertEqual(sorted(p.name for p in work.iterdir()), before, "nothing moves before the list was read")
 
     @unittest.skipUnless(FFMPEG, "needs ffmpeg")
     def test_a_clip_that_cannot_be_converted_leaves_nothing_behind(self):
@@ -1278,6 +1310,11 @@ print("passes:", len(passes))""").stdout
         broken.write_bytes(b"\0" * 4000)
         out = self.inside(work, f"import vault\ntry:\n    vault.convert(vault.MEDIA / 'x.mp4', '-i', {str(broken)!r})\nexcept OSError:\n    print('refused', [p.name for p in vault.MEDIA.iterdir() if 'x.mp4' in p.name])").stdout
         self.assertEqual(out.strip(), "refused []")
+        shown = (work / "live/media.json").read_text()
+        out = self.inside(work, "import front, vault\nm = vault.load()\nkept = vault.publish\ndef publish(i, *a):\n    if i['id'] == 'a002': raise OSError('no')\n    return kept(i, *a)\nvault.publish = publish\nvault.PUBLIC.write_text('{}')\nprint(front.apply({'hero': {'headline': 'New', 'media': ['a001', 'a002']}})[0], vault.PUBLIC.read_text())").stdout
+        self.assertIn("a002: could not be prepared for the page, so nothing was changed", out)
+        self.assertTrue(out.strip().endswith("{}"), "not even the picture that could be prepared")
+        (work / "live/media.json").write_text(shown)
 
     def test_starting_over_keeps_the_earlier_record(self):
         deny = self.base / "deny.txt"

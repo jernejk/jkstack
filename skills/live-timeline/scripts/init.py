@@ -17,6 +17,7 @@ Inside a T3 thread ($T3CODE_THREAD_ID, or --t3-thread ID) it records run.t3 and 
 """
 import argparse
 import contextlib
+import importlib.util
 import json
 import os
 import re
@@ -95,6 +96,15 @@ def now_iso(tz):
         return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def known_words(deny):
+    """Stop before anything moves or is written when the list of private words cannot be read. The run folder's own copy of validate.py is loaded later, by its name."""
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("validate_of_the_skill", SKILL / "scripts/validate.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.deny_terms({"deny": deny})
+
+
 def put_aside(root, page):
     """Move the page and its record into a folder of their own. Nothing is deleted: the vault may hold the only copy of a file."""
     keeper = root / "live/keeper"
@@ -171,11 +181,16 @@ def main():
     if exists and not (a.force or a.upgrade):
         sys.exit(f"{live / 'events.json'} exists; use --upgrade to refresh the page and scripts, or --force to start over")
     deny, words = {"wordsFromDirs": [], "wordsFile": "", "phrases": []}, None
-    if a.force and live.is_dir():
-        with contextlib.suppress(OSError, ValueError, AttributeError):  # what had to stay out still has to
-            deny.update(json.loads((live / "keeper/config.json").read_text(encoding="utf-8")).get("deny") or {})
+    config = live / "keeper/config.json"
+    if a.force and (config.exists() or config.is_symlink()):
+        try:  # what had to stay out still has to
+            deny.update(json.loads(config.read_text(encoding="utf-8")).get("deny") or {})
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
+            sys.exit(f"--force: {config} cannot be read, and it says what must stay out ({exc}). Repair it, or move it away if nothing has to")
     if a.deny:
         deny["wordsFile"] = str(Path(a.deny).expanduser().resolve())
+    if not (a.upgrade and exists):
+        known_words(deny)
     if a.force and live.is_dir():
         listed = Path(deny["wordsFile"]).expanduser().resolve() if deny["wordsFile"] else None
         if listed and live in listed.parents and listed.is_file():  # a list that is kept in the folder that now moves

@@ -381,7 +381,11 @@ def publish(item, clip_mb=60, hide=lambda v: v):
     return hide(out)
 
 
-def refresh(m, want=(), auto=24, clip_mb=60, hide=None):
+class Lost(ValueError):
+    """Files that somebody asked for and that could not be prepared for the page."""
+
+
+def refresh(m, want=(), auto=24, clip_mb=60, hide=None, need=()):
     """Write live/media.json: every wanted id, then the best of the rest that the owner was shown or a report links."""
     MEDIA.mkdir(parents=True, exist_ok=True)
     hide = hide or validate.hider(validate.config())
@@ -397,6 +401,9 @@ def refresh(m, want=(), auto=24, clip_mb=60, hide=None):
         except (OSError, subprocess.SubprocessError):
             if i in old:
                 items.append(hide(old[i]))
+    lost = [i for i in need if i not in {x["id"] for x in items}]
+    if lost:  # before the list is written, so that nothing new reaches the page
+        raise Lost(", ".join(lost))
     items.sort(key=lambda i: i["t"])
     save(m)  # with the pairs it measured
     validate.put(PUBLIC, json.dumps({"v": 1, "rev": m.get("rev", 0), "backedUp": len(m["items"]), "items": items}, ensure_ascii=False, indent=1) + "\n")
