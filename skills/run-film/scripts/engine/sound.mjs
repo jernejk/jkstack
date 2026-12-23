@@ -38,24 +38,33 @@ export function music(film, folder) {
 // played by then. A clip sounds as it is seen: at its own speed, and only while it moves.
 const listed = v => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]
 export function heardIn(s) {
-  const m = s.marks, at = {show: 'cuts', wipe: 'turn', pair: 'turn'}[s.type], first = m[s.hearAt ?? at]?.[0] ?? 0
-  if (s.type === 'listen') return [s.before, s.after ?? s.media].filter(Boolean).map(ref).map((one, i) => ({one, from: m.parts[i] + .05, to: (m.parts[i + 1] ?? s.d) - .1, past: 0}))
-  if (s.hear !== true) return s.hear ? [{one: ref(s.hear), from: first, to: s.d, past: 0}] : []
-  if (s.type === 'show') return listed(s.media).map(ref).map((one, i) => ({one, from: m.cuts[i], to: m.cuts[i + 1] ?? s.d, past: 0}))
-  const one = ref(listed(s.media ?? s.after ?? s.right)[0]); return one ? [{one, from: first, to: s.d, past: first}] : []
+  const m = s.marks, until = (marks, i) => marks[i + 1] ?? s.d, one = (v, from, to, past = 0) => ({one: ref(v), from, to, past})
+  if (s.type === 'listen') return [s.before, s.after ?? s.media].filter(Boolean).map((v, i) => one(v, m.parts[i] + .05, until(m.parts, i) - .1))
+  if (s.hear !== true) return s.hear ? [one(s.hear, m[s.hearAt ?? {show: 'cuts', wipe: 'turn', pair: 'turn'}[s.type]]?.[0] ?? 0, s.d)] : []
+  if (s.type === 'show') return listed(s.media).map((v, i) => one(v, m.cuts[i], until(m.cuts, i)))
+  if (s.type === 'grow') return s.frames.map((f, i) => one(f.media, m.steps[i], until(m.steps, i)))
+  // The two clips of a wipe run since their pair began, also while the new one is still covered. So does the right one of a pair.
+  if (s.type === 'wipe') return (s.pairs ?? [s]).flatMap((q, i) => [one(q.before, m.pairs[i], m.turn[i]), one(q.after, m.turn[i], until(m.pairs, i), m.turn[i] - m.pairs[i])])
+  if (s.type === 'pair') return [one(s.right ?? s.after, m.turn[0], s.d, m.turn[0])]
+  return ['open', 'end'].includes(s.type) ? listed(s.media).slice(0, 1).map(v => one(v, 0, s.d)) : []
 }
-const tempo = rate => { let t = ''; for (; rate < .5; rate /= .5) t += ',atempo=0.5'; return rate === 1 ? t : `${t},atempo=${rate}` }
+const tempo = rate => { let t = ''; for (; rate > 0 && rate < .5; rate /= .5) t += ',atempo=0.5'; return rate === 1 ? t : `${t},atempo=${rate}` }
 
 export function mix({film, plan, cues, song, folder, out, log = () => {}}) {
   const total = Math.round(plan.seconds * SR), bed = song ? decode(song.file) : new Float32Array(total * 2), made = new Float32Array(total * 2), plain = mono(bed), kinds = load(join(ASSETS, 'sounds/sounds.json')), effects = {}
   if (song && bed.length / 2 < total - SR) log(`the music ends ${((total - bed.length / 2) / SR).toFixed(1)} s before the film does`)
   // Clips and recordings that should be heard push the music down while they play.
   const duck = new Float32Array(total).fill(1), heard = []
-  for (const s of plan.scenes) for (const {one, from, to, past} of heardIn(s)) {
-    const m = film.media[one.id]; if (!m) throw new Stop(`scene ${s.n}: no media "${one.id}" to hear`)
-    if (m.kind === 'image') { if (listed(s.media).length < 2) log(`scene ${s.n}: ${one.id} is a picture, so there is nothing to hear`); continue }
-    if (m.kind === 'video' && !m.sound) { log(`scene ${s.n}: ${one.id} has no sound`); continue }
-    const rate = one.rate ?? 1, start = (one.from ?? 0) + past * rate, long = Math.min(to - from, ((one.stop ?? 1e9) - start) / rate); if (long > 0) heard.push({s, file: join(folder, m.file), from: s.t0 + from, start, long, rate})
+  for (const s of plan.scenes) {
+    const mute = [], before = heard.length
+    for (const {one, from, to, past} of heardIn(s)) {
+      const m = film.media[one.id]; if (!m) throw new Stop(`scene ${s.n}: no media "${one.id}" to hear`)
+      if (m.kind === 'image' || m.kind === 'video' && !m.sound) { mute.push([one.id, m.kind]); continue }
+      const rate = one.rate ?? 1, start = (one.from ?? 0) + past * rate, long = Math.min(to - from, (Math.min(one.stop ?? 1e9, m.sec ?? 1e9) - start) / rate); if (long > 0) heard.push({s, file: join(folder, m.file), from: s.t0 + from, start, long, rate})
+    }
+    // A picture between clips is no news. A clip without sound is, and so is a scene that was to be heard and has nothing.
+    const none = heard.length === before; for (const [id, kind] of mute) if (none || kind === 'video') log(`scene ${s.n}: ${id} ${kind === 'video' ? 'has no sound' : 'is a picture, so there is nothing to hear'}`)
+    if (none && !mute.length && (s.hear || s.type === 'listen')) log(`scene ${s.n}: there is nothing to hear. "hear": true takes the clips of open, show, wipe, pair, grow and end; in any other scene name the file`)
   }
   for (const h of heard) {
     const d = decode(h.file, ['-af', `atrim=start=${h.start}:duration=${h.long * h.rate},asetpts=PTS-STARTPTS${tempo(h.rate)}`]), level = Math.sqrt(sum(d.map(v => v * v)) / Math.max(1, d.length)) + 1e-9, gain = Math.min(12, amp(-17) / level * 1.0), at = Math.round(h.from * SR), soft = .12 * SR, frames = Math.min(d.length / 2, total - at)

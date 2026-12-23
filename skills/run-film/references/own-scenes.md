@@ -24,7 +24,8 @@ export {throw_ as throw}
 - Everything is placed in a picture of 1920 × 1080. Words end at 1006 so that a player's controls don't cover them.
 - `at` in `film.json` gives moments in beats; they arrive as seconds in `s.marks`. So your scene lands on the music and the checks know about it. Set `beats` or `seconds`, or it stays as long as its words need.
 - Automatic sounds don't know your scene. Add `"sounds": [{"play": "bell", "beat": 6}]`, one for each turn.
-- Files it draws from belong into the scene's `"media"`, so that they are copied and known. Data goes into a module beside it: `import rows from '/film/rows.mjs'`. It can load nothing else: no other file and no address on the network.
+- Files it draws from belong into the scene's `"media"`, so that they are copied and known. Data goes into a module beside it: `import rows from '/film/rows.mjs'`. Its page is told to load nothing else, no other file and no address, so a slip shows up as an error. That is no wall: a program that means harm may find a way out.
+- The check for private words reads every module in the folder of the film, also those in folders below it. A word that the program puts together from pieces, or that stands in a picture, it cannot find.
 - It is a program that runs on this computer. Use a module that you wrote or have read, never one that came with somebody's files.
 
 ## What the kit has

@@ -1,6 +1,6 @@
 // Drafts a whole film from a run folder of the live-timeline skill, without a model: the page's blocks are already findings, its calls
 // already say what the owner's words changed, and the recorder already has the time left. What comes out is film.json, for an agent to edit.
-import {constants, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync} from 'node:fs'
+import {constants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync, statSync} from 'node:fs'
 import {basename, extname, isAbsolute, join, relative, resolve} from 'node:path'
 import {createHash} from 'node:crypto'
 import {ff, load, probe, Stop, whole, within} from './tools.mjs'
@@ -127,9 +127,9 @@ function shape(file, sec) {
   return v.map(x => Math.round(Math.sqrt(x / top) * 100) / 100)
 }
 // Copies what a film uses into its own folder and writes down size and length. Ids come from the run's vault; a path may name any other file.
-// A copy never lands on a file that it did not make itself: somebody's own picture, or a copy that was edited here, keeps its place.
+// A copy never lands on a file that it did not make itself: somebody's own picture, or a copy that was edited here, keeps its place. Only the
+// list (media.json) can say which copies are ours. A file that merely looks the same may be somebody's own.
 const stamp = file => { const s = lstatSync(file, {throwIfNoEntry: false}); return s && `${s.size}-${Math.round(s.mtimeMs)}` }
-const same = (a, b) => { const [x, y] = [a, b].map(f => lstatSync(f, {throwIfNoEntry: false})); return !!x?.isFile() && !!y?.isFile() && x.size === y.size && x.size < 2 ** 30 && readFileSync(a).equals(readFileSync(b)) }
 export function gather(film, folder, r, known = {}) {
   const table = {}, wrong = []; mkdirSync(join(folder, 'media'), {recursive: true}); if (!within(folder, 'media')) throw new Stop(`${join(folder, 'media')} leads out of the film's folder. Copies go in there, so make it a real folder.`)
   const uses = [...(film.scenes ?? []).filter(s => !s.off).flatMap(s => [...mediaOf(s), ...(s.hear && s.hear !== true ? [typeof s.hear === 'string' ? {id: s.hear} : s.hear] : [])]), ...(film.hero ? [typeof film.hero === 'string' ? {id: film.hero} : film.hero] : [])]
@@ -143,9 +143,9 @@ export function gather(film, folder, r, known = {}) {
     const here = within(folder, path), odd = info.kind === 'image' && (!/\.(png|jpe?g|webp|avif)$/i.test(path) || info.w > 4096 || info.h > 8192), kept = here && !odd, name = m ? id : createHash('sha1').update(resolve(path)).digest('hex').slice(0, 8) + '-' + basename(path, extname(path)).replace(/[^\w-]+/g, '-').slice(0, 40), end = odd ? '.png' : extname(path).toLowerCase()
     let file = kept ? relative(realpathSync(folder), here) : `media/${name}${end}`, copy
     if (!kept) {
-      const place = () => join(folder, file), free = () => { const now = stamp(place()); return !now || (old?.copy === now && old.file === file) || (!odd && same(place(), path)) }
+      const free = () => { const now = stamp(join(folder, file)); return !now || (old?.copy === now && old.file === file) }
       for (let n = 2; !free(); n++) file = `media/${name}-${n}${end}`
-      if (odd || !same(place(), path)) whole(place(), next => odd ? ff(['-v', 'error', '-y', '-i', path, '-frames:v', '1', '-vf', "scale='min(3840,iw)':-2", next]) : copyFileSync(path, next, constants.COPYFILE_FICLONE)); if (odd) info = probe(place()); copy = stamp(place())
+      const place = join(folder, file); whole(place, next => odd ? ff(['-v', 'error', '-y', '-i', path, '-frames:v', '1', '-vf', "scale='min(3840,iw)':-2", next]) : copyFileSync(path, next, constants.COPYFILE_FICLONE)); if (odd) info = probe(place); copy = stamp(place)
     }
     if (info.kind === 'audio' || (info.sound && heard.has(id))) info.wave = shape(join(folder, file), info.sec)
     table[id] = {file: file.split('\\').join('/'), ...info, ...seen, ...(copy ? {copy} : {}), ...(m?.caption ? {caption: m.caption} : {})}

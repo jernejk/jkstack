@@ -1,9 +1,9 @@
 // What a viewer, a phone or a platform would stumble over. Before the render: the words, the facts and what must stay private.
 // After it: the file itself. Every line starts with "ok" or "LOOK"; a LOOK is a question to answer, not always a fault.
-import {closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync} from 'node:fs'
+import {closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync} from 'node:fs'
 import {homedir} from 'node:os'
-import {join, resolve} from 'node:path'
-import {ff, Stop} from './tools.mjs'
+import {join, relative, resolve} from 'node:path'
+import {ff, modules, Stop} from './tools.mjs'
 import {DRAWN, mediaOf, words} from './plan.mjs'
 
 const list = v => v === undefined || v === null ? [] : Array.isArray(v) ? v : [v]
@@ -52,13 +52,13 @@ function stated(r, zone) {
 }
 // Numbers that are drawn and not written: bars, boxes and the points of a line.
 const drawn = s => (s.type === 'count' ? s.items.flatMap(i => [i.from, i.to, i.of].map(v => [v, i.label])) : s.type === 'trend' ? [...s.points.map(p => [p.y, p.label ?? p.x]), [s.target?.y, s.target?.label]] : []).filter(([v]) => typeof v === 'number')
-// Nobody takes the number in these for a finding: "Version 3", a file, an address, the time over a message.
-const FREE = /^(labels|frames\.label|file|url|when|until|nowText|asked(\..*)?)$/
+// Nobody takes the number in these for a finding: "Version 3", a file, an address, the time over a message. Nor those in lines of code.
+const FREE = /^(labels|frames\.label|file|url|when|until|nowText|asked(\..*)?)$/, LINES = /^(before|after)$/
 function unproven(film, r, scenes) {
-  const {known, minutes} = stated(r, film.zone ?? 0), odd = new Set()
+  const {known, minutes} = stated(r ?? {front: {}, pulse: {}, events: {}}, film.zone ?? 0), odd = new Set()
   for (const [s, all] of scenes) {
     for (const [v, name] of drawn(s)) if (Math.abs(v) > 2 && !known.has(v)) odd.add(`scene ${s.n}: ${v}${name ? ` for "${name}"` : ''}`)
-    for (const [way, text] of all) if (!FREE.test(way) && s.type !== 'code' && !text.replace(STAMP, '').match(/^$/)) {
+    for (const [way, text] of all) if (!FREE.test(way) && !(s.type === 'code' && LINES.test(way)) && !text.replace(STAMP, '').match(/^$/)) {
       for (const d of digits(text)) if (d > 2 && !known.has(d)) odd.add(`scene ${s.n}: ${d} in "${text}"`)
       for (const c of clocks(text)) if (!c.at.some(q => minutes.has(q))) odd.add(`scene ${s.n}: ${c.text} in "${text}"`)
     }
@@ -78,14 +78,17 @@ function misquoted(s, said) {
 
 // --- privacy ----------------------------------------------------------------------------------------------------------------------
 const SECRET = [[/[\w.+-]+@[\w-]+\.[\w.]+/, 'an e-mail address'], [/(?:\/Users\/|\/home\/|C:\\Users\\)\w+/, 'a path on somebody\'s machine'], [/\b(?:sk|pk|ghp|gho|xox[abp]|AKIA|AIza)[-_]?[A-Za-z0-9]{12,}/, 'something that looks like a key'], [/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i, 'an internal id'], [/\b[\w-]+\.ts\.net\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b|\blocalhost\b|\b127\.0\.0\.1\b/, 'an address inside a private network'], [/(?:\+\d{2}|\b0)[\d ]{8,13}\b/, 'a phone number']]
-// A private word counts from the start of a word on, so "Fox" is found in "FoxCorp" and "fox's"; one of up to three letters has to stand alone.
-const finder = word => { const w = bare(word).trim(), safe = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); return new RegExp(`(?<![\\p{L}\\p{N}])${safe}${w.length < 4 ? '(?![\\p{L}\\p{N}])' : ''}`, 'iu') }
+// A private word counts from the start of a word on, so "Fox" is found in "FoxCorp", "fox's" and "loadFoxCorp"; one of up to three letters has
+// to stand alone. The words of a name may be joined in any way: "Blue Fox" is also "blue-fox" and "BlueFox".
+const HUMP = '(?<=\\p{Ll})(?=\\p{Lu})|(?<=\\p{Lu})(?=\\p{Lu}\\p{Ll})', edge = c => /\p{L}/u.test(c) ? `(?:(?<!\\p{L})|(?!\\p{L})|${HUMP})` : /\p{N}/u.test(c) ? '(?:(?<!\\p{N})|(?!\\p{N}))' : ''
+const either = c => c.toLowerCase() === c.toUpperCase() ? c.replace(/[\^$.*+?()[\]{}|\/]/, '\\$&') : `[${c.toLowerCase()}${c.toUpperCase()}]`
+const finder = word => { const w = bare(word).trim(), split = w.split(/[\s_-]+/).filter(Boolean), parts = split.length ? split : [w], last = parts.at(-1); return new RegExp(edge([...parts[0]][0]) + parts.map(p => [...p].map(either).join('')).join('[^\\p{L}\\p{N}]*') + (w.length < 4 ? edge([...last].at(-1)) : ''), 'u') }
 function private_(film, scenes, deny, folder) {
   const look = [], lines = [['the title', film.title ?? ''], ...scenes.flatMap(([s, all]) => all.map(([, text]) => [`scene ${s.n}`, text]))].map(([where, text]) => [where, bare(text)])
-  for (const [re, what] of SECRET) { const at = lines.find(([, text]) => re.test(text)); if (at) look.push(`${at[0]} shows ${what}: "${at[1].match(re)[0]}"`) }
-  // A scene of the film's own may hold its words in a module.
-  if (film.own && folder) for (const f of readdirSync(folder).filter(f => /\.m?js$/.test(f))) lines.push([f, bare(readFileSync(join(folder, f), 'utf8'))])
-  const hits = deny.map(finder).map(re => lines.filter(([, text]) => re.test(text)).map(([where]) => where)).filter(at => at.length)
+  // A scene of the film's own may hold its words in a module, or in one that this one loads. The points of a drawing look like phone numbers.
+  const code = film.own && folder ? modules(folder).map(f => [relative(realpathSync(folder), f), bare(readFileSync(f, 'utf8'))]) : []
+  for (const [re, what] of SECRET) { const at = [...lines, ...(what === 'a phone number' ? [] : code)].find(([, text]) => re.test(text)); if (at) look.push(`${at[0]} shows ${what}: "${at[1].match(re)[0]}"`) }
+  const hits = deny.map(finder).map(re => [...lines, ...code].filter(([, text]) => re.test(text)).map(([where]) => where)).filter(at => at.length)
   if (hits.length) look.push(`${hits.length} word${hits.length > 1 ? 's' : ''} of your private list ${hits.length > 1 ? 'are' : 'is'} in ${[...new Set(hits.flat())].join(', ')}`)
   return look
 }
@@ -106,15 +109,16 @@ export function words_(film, plan, r, {deny = [], folder} = {}) {
   if (plan.seconds > 95) look.push(`${plan.seconds.toFixed(0)} s is long. A minute is watched to the end; take the weakest scene out ("off": true).`); else ok.push(`${plan.scenes.length} scenes, ${plan.seconds.toFixed(1)} s`)
   const kinds = plan.scenes.map(s => s.type); kinds.forEach((k, i) => { if (i > 1 && k === kinds[i - 1] && k === kinds[i - 2] && DRAWN.has(k)) look.push(`scenes ${i - 1} to ${i + 1} are all "${k}": the eye gets tired`) })
   const shown = plan.scenes.flatMap(s => mediaOf(s).map(m => m.id)), often = [...new Set(shown)].filter(id => shown.filter(x => x === id).length > 3); if (often.length) look.push(`seen more than three times: ${often.join(', ')}. The vault may have other pictures.`)
-  if (r) { const odd = unproven(film, r, scenes); odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('every number is in the record') }
+  const odd = unproven(film, r, scenes); if (!r) { if (odd.length) look.push(`no record stands behind this film, so nobody checked its numbers: ${odd.slice(0, 4).join('; ')}${odd.length > 4 ? ` and ${odd.length - 4} more` : ''}`) } else odd.length ? look.push(...odd.map(o => `not in the record, so prove it or drop it: ${o}`)) : ok.push('every number is in the record')
+  const said = (r?.pulse.you ?? []).map(y => y.text).filter(t => plain(t)), quotes = plan.scenes.filter(s => s.asked)
+  if (said.length) look.push(...quotes.map(s => misquoted(s, said)).filter(Boolean)); else if (quotes.length) look.push(`${r ? 'the record holds no messages' : 'no record stands behind this film'}, so nobody checked that these words were said: ${quotes.map(s => `scene ${s.n} "${s.asked.text}"`).join(', ')}`)
   const soft = new Set()
   for (const s of plan.scenes) for (const m of mediaOf(s)) { const q = film.media[m.id]; if (q?.kind === 'image' && q.w < 1100 && (q.w / q.h) > 1.45 && q.w >= 900 && (m.frame ?? s.frame ?? film.look?.frame ?? 'full') === 'full') soft.add(m.id); const on = s.d - (s.marks.cuts?.[0] ?? 0); if (q?.kind === 'video' && !Array.isArray(s.media) && !s.options && (m.from ?? 0) + on * (m.rate ?? 1) > q.sec + .2 && !m.stop) look.push(`scene ${s.n}: ${m.id} ends ${((m.from ?? 0) + on * (m.rate ?? 1) - q.sec).toFixed(1)} s before the scene does; start it earlier or slow it down ("rate")`)
     // A clip that was told to stop stands still for the rest of its scene.
     const rest = q?.kind === 'video' && m.stop && !Array.isArray(s.media) && !s.options ? on - (m.stop - (m.from ?? 0)) / (m.rate ?? 1) : 0; if (rest > 1.5) look.push(`scene ${s.n}: ${m.id} stands still for the last ${rest.toFixed(1)} s, because its piece is ${(m.stop - (m.from ?? 0)).toFixed(1)} s long. Take a longer piece, or "rate": ${Math.max(.4, (m.stop - (m.from ?? 0)) / on).toFixed(2)}`) }
   // What the record knows and the film leaves out or turns round.
   if (r) {
-    const said = (r.pulse.you ?? []).map(y => y.text), busy = new Map((r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead).map(l => [l.id, l.short ?? l.name]))
-    if (said.length) look.push(...plan.scenes.filter(s => s.asked).map(s => misquoted(s, said)).filter(Boolean))
+    const busy = new Map((r.pulse.lanes ?? []).filter(l => l.state === 'running' && !l.lead).map(l => [l.id, l.short ?? l.name]))
     // A picture from a helper that is still at work shows something the viewer may not have yet.
     if (film.asOf) for (const s of plan.scenes) if (!s.tag && !s.labels && s.type !== 'choices') { const open = [...new Set(mediaOf(s).filter(m => busy.has(r.media[m.id]?.lane)).map(m => `${m.id} is from "${busy.get(r.media[m.id].lane)}"`))]; if (open.length) look.push(`scene ${s.n}: ${open.join(', ')}, still at work. Say where the viewer finds it: "tag": "Being built", "In the beta" or "Public"`) }
     const left = (r.front.blocks ?? []).filter(b => b.type === 'open').flatMap(b => b.items ?? []).filter(i => i.kind !== 'next'), told = plan.scenes.some(s => s.type === 'list' && s.items.some(i => ['fail', 'risk', 'ask', 'unknown'].includes(i.kind)) || left.some(i => list(s.say).concat(s.fix ?? [], s.suspects?.map(q => q.text) ?? []).some(t => plain(i.text).includes(plain(t)) && plain(t).length > 12)))
@@ -123,7 +127,8 @@ export function words_(film, plan, r, {deny = [], folder} = {}) {
   }
   for (const s of plan.scenes) if (s.type === 'hunt' && s.suspects.length < 2) look.push(`scene ${s.n}: a hunt with one suspect is only a sentence. Draw how one thing led to the next with "flow", or say it in "words"`)
   if (soft.size) look.push(`less than 1100 pixels wide and yet fills the frame, so it looks soft: ${[...soft].join(', ')}. Use larger ones if the vault has them, or put "frame": "card" on the scene`)
-  if (film.asOf) { const age = (Date.now() - Date.parse(film.asOf)) / 60000; age > 60 ? look.push(`the facts are ${(age / 60).toFixed(1)} hours old: "film.mjs refresh" brings the times up to date`) : ok.push(`the facts are ${age.toFixed(0)} minutes old`); if (!kinds.includes('road')) look.push('a film about a running job should say how long it may take: add a "road"') }
+  if (film.asOf) { const age = (Date.now() - Date.parse(film.asOf)) / 60000; age > 60 ? look.push(`the facts are ${(age / 60).toFixed(1)} hours old: "film.mjs refresh" brings the times up to date`) : ok.push(`the facts are ${age.toFixed(0)} minutes old`); if (!kinds.includes('road')) look.push('a film about a running job should say how long it may take: add a "road"')
+    for (const s of plan.scenes) if (s.type === 'road' && Math.abs(Date.parse(s.now) - Date.parse(film.asOf)) > 6e5) look.push(`scene ${s.n}: its range counts from another moment than the facts: "film.mjs refresh" takes both from the record`) }
   const leaks = private_(film, scenes, deny, folder); leaks.length ? look.push(...leaks) : ok.push('no e-mail address, private path or key' + (deny.length ? `, none of your ${deny.length} private words` : ''))
   return {ok, look}
 }

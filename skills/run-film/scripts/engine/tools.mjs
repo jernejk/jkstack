@@ -27,6 +27,12 @@ export function whole(out, make) {
 export function within(folder, file) {
   try { const real = realpathSync(resolve(folder, file)), way = relative(realpathSync(folder), real); return way && way !== '..' && !way.startsWith('..' + sep) && !isAbsolute(way) ? real : null } catch { return null }
 }
+// The modules of a film with scenes of its own: all in its folder, however deep, that no link leads out of it. Only these are handed to the
+// browser, and every one of them is read for private words.
+export function modules(folder) {
+  const walk = dir => readdirSync(dir, {withFileTypes: true}).flatMap(e => e.isDirectory() ? e.name === 'node_modules' ? [] : walk(join(dir, e.name)) : /\.m?js$/.test(e.name) ? [within(folder, join(dir, e.name))] : [])
+  return [...new Set(walk(resolve(folder)))].filter(f => f && /\.m?js$/.test(f))
+}
 
 export function args(argv) {
   const o = {_: []}
@@ -59,7 +65,7 @@ export function chrome() {
   if (!found) throw new Stop('No Chrome found. Install Chrome, Chromium or Edge, or set FILM_CHROME to its program.')
   return found
 }
-// A browser without a window, with a profile of its own that is deleted afterwards. It can reach this machine and no other.
+// A browser without a window, with a profile of its own that is deleted afterwards. The names of other machines lead it nowhere.
 export function browse(url, onEnd) {
   const profile = mkdtempSync(join(tmpdir(), 'run-film-')), bin = chrome()
   const child = spawn(bin, ['--headless', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-sync', '--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--metrics-recording-only', '--mute-audio', '--hide-scrollbars', '--window-size=640,360', '--disable-features=Translate,MediaRouter,OptimizationHints', '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',

@@ -41,16 +41,19 @@ const collect = (film, folder, r) => { const list = join(folder, 'media.json'), 
 // One scene per line: an agent can read and change it without reading the rest.
 const written = film => { const {scenes, ...top} = film; return JSON.stringify(top, null, 1).replace(/\n}$/, '') + ',\n "scenes": [\n' + scenes.map(s => '  ' + JSON.stringify(s)).join(',\n') + '\n ]\n}\n' }
 
+// The run that a film tells of, if there is one.
+const behind = (film, folder) => { const run = film.from === undefined ? join(folder, '..') : film.from && resolve(folder, film.from); return run && existsSync(join(run, 'live/events.json')) ? record(run) : null }
+// The list of private words is read before anything is made: a command that cannot read it leaves nothing behind.
 function open(folder) {
   const file = join(folder, 'film.json'); if (!existsSync(file)) throw new Stop(`${folder} holds no film.json. "film.mjs new <run folder>" makes one.`)
-  const film = load(file), run = film.from === undefined ? join(folder, '..') : film.from && resolve(folder, film.from), r = run && existsSync(join(run, 'live/events.json')) ? record(run) : null
-  const {table, wrong} = collect(film, folder, r); film.media = table
+  const film = load(file), r = behind(film, folder), deny = denied(r, o.words), {table, wrong} = collect(film, folder, r); film.media = table
   const song = music(film, folder), plan = timed(film, song); wrong.push(...plan.wrong); if (film.own && !within(folder, film.own)) wrong.push(`own: no file ${film.own} in ${folder}`); if (wrong.length) throw new Stop('film.json:\n  ' + wrong.join('\n  '))
   for (const s of plan.scenes) if (s.asked) s.asked = {who: r?.owner, ...s.asked, when: s.asked.when ?? (s.asked.at ? stamp(s.asked.at, film.zone ?? 0) : undefined)}
-  mkdirSync(join(folder, 'out'), {recursive: true}); return {folder, film, plan, song, r}
+  mkdirSync(join(folder, 'out'), {recursive: true}); return {folder, film, plan, song, r, deny}
 }
 const stamp = (at, zone) => { const d = new Date(Date.parse(at) + zone * 60000), h = d.getUTCHours(); return `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}` }
 const report = ({ok, look}) => { for (const t of ok) print('  ok    ' + t); for (const t of look) print('  LOOK  ' + t); return look.length }
+const check = ({film, plan, r, folder, deny}) => report(words_(film, plan, r, {folder, deny}))
 const type = small => small.length && print('  LOOK  small type or too many words for the space:\n' + small.map(([t, v]) => `          ${typeof v === 'number' ? v + ' px' : v}: "${t}"`).join('\n'))
 function table({film, plan}) {
   for (const s of plan.scenes) { const pics = [s.media, s.before, s.after, s.left, s.right].flat().filter(Boolean).map(m => m.id ?? m).filter(() => s.type !== 'code').join(' '); print(`${String(s.n).padStart(3)}  ${s.t0.toFixed(1).padStart(5)} s  ${s.d.toFixed(1).padStart(4)} s  ${s.type.padEnd(8)} ${[s.asked && `“${s.asked.text}”`, s.type === 'open' || s.type === 'end' ? s.title : '', ...s.say, s.why, s.fix].filter(Boolean).join('  /  ')}${pics ? `   [${pics}]` : ''}`) }
@@ -63,20 +66,21 @@ const jobs = o.jobs ? Number(o.jobs) : undefined, progress = (k, rate) => print(
 const commands = {
   scenes() { for (const [k, v] of Object.entries(SCENES)) print(`  ${k.padEnd(8)} ${v}${DRAWN.has(k) ? ' (drawn)' : ''}`) },
   new() {
-    const run = resolve(target ?? '.'), r = record(run), folder = resolve(o.out ?? join(run, 'film')), file = join(folder, 'film.json')
+    const run = resolve(target ?? '.'), r = record(run), folder = resolve(o.out ?? join(run, 'film')), file = join(folder, 'film.json'); denied(r, o.words)
     if (existsSync(file) && !o.force) throw new Stop(`${file} exists. Edit it, choose another folder with --out, or start over with --force.`)
+    if (!existsSync(file) && existsSync(join(folder, 'media.json')) && !o.force) throw new Stop(`${folder} holds a media.json but no film.json, so it may belong to something else. Choose another folder with --out, or write into it with --force.`)
     if (o.kind && !['recap', 'so-far'].includes(o.kind)) throw new Stop('--kind is recap or so-far')
     const {film, notes} = draft(r, {kind: o.kind, title: typeof o.title === 'string' ? o.title : undefined}); mkdirSync(folder, {recursive: true})
     const back = resolve(folder, '..') === run ? undefined : run; if (back) film.from = back; if (r.front.lenses?.length && !r.front.lenses.some(l => ['game', 'media'].includes(l))) film.look = {frame: 'card'}
-    if (existsSync(file)) { const old = join(folder, `film-before-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}.json`); renameSync(file, old); print(`the film.json of before is ${basename(old)}`) }
-    save(file, written(film)); print(`${file}\n`); const set = open(folder); table(set); if (notes.length) print('\n' + notes.map(n => '  LOOK  ' + n).join('\n')); report(words_(set.film, set.plan, r, {folder, deny: denied(r, o.words)}))
+    if (existsSync(file)) { const old = join(folder, `film-before-${new Date().toISOString().replace(/\D/g, '')}.json`); renameSync(file, old); print(`the film.json of before is ${basename(old)}`) }
+    save(file, written(film)); print(`${file}\n`); const set = open(folder); table(set); if (notes.length) print('\n' + notes.map(n => '  LOOK  ' + n).join('\n')); check(set)
     print(`\nNow make it yours: node ${process.argv[1]} board ${folder}`)
   },
-  plan() { const set = open(resolve(target ?? '.')); table(set); report(words_(set.film, set.plan, set.r, {folder: set.folder, deny: denied(set.r, o.words)})) },
-  async board() { const set = open(resolve(target ?? '.')), b = await board(set, join(set.folder, 'out/board.jpg'), {cols: Number(o.cols ?? 4)}); table(set); report(words_(set.film, set.plan, set.r, {folder: set.folder, deny: denied(set.r, o.words)})); type(b.small); print(`  colours: ${b.look.mode}, hue ${b.look.hue} ("look": {"hue", "mode"} changes them)\n${b.file}`) },
+  plan() { const set = open(resolve(target ?? '.')); table(set); check(set) },
+  async board() { const set = open(resolve(target ?? '.')), b = await board(set, join(set.folder, 'out/board.jpg'), {cols: Number(o.cols ?? 4)}); table(set); check(set); type(b.small); print(`  colours: ${b.look.mode}, hue ${b.look.hue} ("look": {"hue", "mode"} changes them)\n${b.file}`) },
   async still() { const set = open(resolve(target ?? '.')), at = String(o.at ?? '').split(',').map(Number); if (!o.at || at.some(Number.isNaN)) throw new Stop('--at takes seconds, for example --at 3.5,12'); const s = await stills({...set, scale: Number(o.scale ?? 1)}, at, t => join(set.folder, `out/still-${t.toFixed(2)}.jpg`)); s.files.forEach(f => print(f)); type(s.small) },
   async sheet() {
-    const folder = resolve(target ?? '.'), film = load(join(folder, 'film.json')), run = film.from === undefined ? join(folder, '..') : film.from && resolve(folder, film.from), r = run && existsSync(join(run, 'live/events.json')) ? record(run) : null, ids = o._.slice(2); if (!ids.length) throw new Stop('sheet needs a file: an id from python3 live/vault.py, or a path')
+    const folder = resolve(target ?? '.'), film = load(join(folder, 'film.json')), r = behind(film, folder), ids = o._.slice(2); denied(r, o.words); if (!ids.length) throw new Stop('sheet needs a file: an id from python3 live/vault.py, or a path')
     const {table, wrong} = collect({scenes: [{type: 'show', media: ids}]}, folder, r); if (wrong.length) throw new Stop(wrong.join('\n'))
     const cells = ids.flatMap(id => { const m = table[id], a = Number(o.from ?? 0), b = Math.min(Number(o.to ?? m.sec ?? 0), m.sec ?? 0), n = Number(o.count ?? 20); return m.kind === 'video' ? Array.from({length: n}, (_, i) => a + (b - a) * (i + .5) / n).map(s => ({id, s, text: `${id}   ${s.toFixed(1)} s`})) : [{id, s: 0, text: `${id}   ${m.caption ?? `${m.w} x ${m.h}`}`.slice(0, 46)}] })
     const each = {music: false, look: film.look, media: table, scenes: cells.map(c => ({type: 'show', media: {id: c.id, from: c.s, stop: c.s}, beats: 4}))}, plan = timed(each, null); plan.scenes.forEach((s, i) => { s.look = [1.5]; s.text = cells[i].text })
@@ -84,7 +88,7 @@ const commands = {
   },
   async look() { const set = open(resolve(target ?? '.')), m = await movie({...set, scale: .5, quality: .85}, join(set.folder, 'out/look.mp4'), {fps: 15, crf: 24, preset: 'veryfast', audio: o.from || o.to ? undefined : sound(set), from: Number(o.from ?? 0), to: Number(o.to ?? set.plan.seconds), jobs, progress}); print(`${m.file}  (${((Number(o.to) || set.plan.seconds) - Number(o.from ?? 0)).toFixed(1)} s of film, drawn in ${m.took.toFixed(0)} s)`); type(m.small) },
   async render() {
-    const set = open(resolve(target ?? '.')); table(set); const first = report(words_(set.film, set.plan, set.r, {folder: set.folder, deny: denied(set.r, o.words)})), out = resolve(o.out ?? join(set.folder, 'out/film.mp4')), fps = Number(o.fps ?? 30)
+    const set = open(resolve(target ?? '.')); table(set); const first = check(set), out = resolve(o.out ?? join(set.folder, 'out/film.mp4')), fps = Number(o.fps ?? 30)
     const m = await movie(set, out, {fps, audio: sound(set), title: set.film.title, crf: Number(o.crf ?? 18), jobs, progress}); type(m.small)
     // The poster has a place of its own: next to a film that goes elsewhere, somebody's picture may have that name.
     const poster = join(set.folder, 'out', basename(out).replace(/\.\w+$/, '') + '.jpg'), at = Number(o.poster ?? set.film.poster ?? set.plan.scenes[0].t0 + set.plan.scenes[0].look.at(-1)); await stills({...set, quality: .9}, [at], () => poster)
@@ -105,9 +109,10 @@ const commands = {
     print(film); if (stale) print(`  LOOK  only the sound is new: film.json has changed since these pictures were drawn, and they still show the old version. ${again}`); report(file_(film, set.plan, {silent: set.film.music === false}))
   },
   refresh() {
-    const folder = resolve(target ?? '.'), file = join(folder, 'film.json'), film = load(file), r = record(film.from ? resolve(folder, film.from) : join(folder, '..')), a = ahead(r); if (!film.asOf) throw new Stop('only a film about a running job has times to refresh')
+    const folder = resolve(target ?? '.'), file = join(folder, 'film.json'), film = load(file), r = record(film.from ? resolve(folder, film.from) : join(folder, '..')), a = ahead(r), NONE = 'the record has no range'; denied(r, o.words); if (!film.asOf) throw new Stop('only a film about a running job has times to refresh')
     if (r.pulse.run?.state === 'done') print('  LOOK  the run has finished: a recap ("new --kind recap --out …") tells it better'); const was = film.asOf; film.asOf = r.pulse.asOf
-    for (const s of film.scenes) if (s.type === 'road' && a) { const had = l => s.lanes?.find(q => q.id ? q.id === l.id : q.since === l.since); Object.assign(s, a, {lanes: a.lanes.filter(l => had(l) || l.since > was).map(l => ({...l, name: had(l)?.name ?? l.name})), ...(s.hint ? {hint: s.hint} : {})}) }
+    // The range of before ends at another time than the facts now start from. Without a new one the road waits, switched off.
+    for (const s of film.scenes) if (s.type === 'road' && !a) { if (!s.off) { s.off = NONE; print(`  LOOK  scene ${film.scenes.indexOf(s) + 1}, the road, is off: ${NONE} any more, and the old one no longer holds. "python3 live/tell.py" may give a new one`) } } else if (s.type === 'road') { if (s.off === NONE) delete s.off; const had = l => s.lanes?.find(q => q.id ? q.id === l.id : q.since === l.since); Object.assign(s, a, {lanes: a.lanes.filter(l => had(l) || l.since > was).map(l => ({...l, name: had(l)?.name ?? l.name})), ...(s.hint ? {hint: s.hint} : {})}) }
     save(file, written(film)); print(`as of ${film.asOf}: ${a ? `${a.low} to ${a.high} minutes, ${a.lanes.length} lanes open` : 'no range in the record'}. Read the captions again: what they say may be out of date.`)
   },
   beats() { const file = resolve(target ?? ''); if (!existsSync(file)) throw new Stop('beats needs a sound file'); const b = beats(file); print(`about ${b.bpm} beats a minute, ${b.seconds.toFixed(1)} s\n"music": ${JSON.stringify({file: basename(file), grid: b.grid})}`) }

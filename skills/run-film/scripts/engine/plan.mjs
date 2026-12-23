@@ -88,6 +88,10 @@ export function plan(film, music) {
     const s = {...given, n: i + 1, say: list(given.say), asked: typeof given.asked === 'string' ? {text: given.asked} : given.asked}, name = `scene ${i + 1} (${s.type})`
     const missing = WANTS[s.type]?.(s); if (missing) { wrong.push(`${name} ${missing}`); continue }
     if (!TIMES[s.type] && !film.own) { wrong.push(`${name}: no such type. Use ${Object.keys(SCENES).join(', ')}`); continue }
+    // A clip that never moves on, or a scene without length, has no end.
+    const odd = [...['seconds', 'beats'].filter(k => s[k] !== undefined && !(s[k] > 0)).map(k => `"${k}" has to be more than 0`), ...[...mediaOf(s), ...(s.hear && s.hear !== true ? [ref(s.hear)] : [])].flatMap(m => [
+      m.rate !== undefined && !(m.rate >= .1 && m.rate <= 8) && `"rate" of ${m.id} is its speed, from 0.1 to 8`, ...['from', 'stop'].map(k => m[k] !== undefined && !(m[k] >= 0) && `"${k}" of ${m.id} is a second of the clip`), m.stop < (m.from ?? 0) && `${m.id} stops before it starts`]).filter(Boolean)]
+    if (odd.length) { wrong.push(...odd.map(t => `${name}: ${t}`)); continue }
     const kind = TIMES[s.type]?.(s) ?? {need: Math.max(4, asked(s) + says(s) + .5), marks: () => ({})}, last = DRAWN.has(s.type) && s.say[1] ? half(read(s.say[1], .5) / pace) : 0, need = s.seconds ?? kind.need + last * pace
     const n = s.beats ?? Math.max(step, Math.ceil((need / pace - .35) / step) * step), t0 = scenes.length ? at(beat) : 0
     // The words of a scene follow each other. The first ones wait for the answer to the owner's message, if there is one.

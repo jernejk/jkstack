@@ -7,13 +7,13 @@ import {spawn} from 'node:child_process'
 import {createReadStream, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs'
 import {availableParallelism} from 'node:os'
 import {dirname, extname, join} from 'node:path'
-import {AAC, ASSETS, browse, ENGINE, FFMPEG, hold, Stop, whole, within} from './tools.mjs'
+import {AAC, ASSETS, browse, ENGINE, ff, FFMPEG, FFPROBE, hold, modules, Stop, whole, within} from './tools.mjs'
 import {Reel} from './reel.mjs'
 import {mediaOf} from './plan.mjs'
 
 const TYPES = {'.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.avif': 'image/avif', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf'}
 const PAGE = '<!doctype html><meta charset="utf-8"><title>run-film</title><script type="module" src="/engine/page.mjs"></script>'
-// The page loads from this server and asks nobody else. A scene of the film's own lives under the same rule.
+// The page may load from this server only. A scene of the film's own lives under the same rule.
 const RULES = "default-src 'none'; script-src 'self'; connect-src 'self'; font-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; base-uri 'none'; form-action 'none'"
 
 // jobs: {total, take(worker) -> job or null, frame(n, jpeg), board(jpeg)}
@@ -21,8 +21,8 @@ async function session({folder, film, plan, scale = 1, quality = .95, workers = 
   const reels = new Map(), roots = {'/engine/': ENGINE, '/assets/': ASSETS, '/film/': folder}, report = {small: []}; let settle, last = Date.now(), done = 0, look
   const ended = new Promise((yes, no) => { settle = {yes, no} }), fail = text => settle.no(new Error(text))
   // Out of the film's folder come the files that the film names and, when it has scenes of its own, the modules in that folder.
-  const named = new Set([...Object.values(film.media ?? {}), ...(film.look?.faces ?? [])].map(f => within(folder, f.file ?? '')))
-  const allowed = path => { const root = Object.keys(roots).find(r => path.startsWith(r)), real = root && within(roots[root], path.slice(root.length)); return real && statSync(real).isFile() && (root !== '/film/' || named.has(real) || film.own && /\.m?js$/.test(real)) ? real : null }
+  const named = new Set([...[...Object.values(film.media ?? {}), ...(film.look?.faces ?? [])].map(f => within(folder, f.file ?? '')), ...(film.own ? modules(folder) : [])])
+  const allowed = path => { const root = Object.keys(roots).find(r => path.startsWith(r)), real = root && within(roots[root], path.slice(root.length)); return real && statSync(real).isFile() && (root !== '/film/' || named.has(real)) ? real : null }
   const body = async req => { const p = []; for await (const c of req) p.push(c); return Buffer.concat(p) }
   const server = createServer(async (req, res) => {
     // Only the page that this server handed out may talk to it: no other name for this machine, and no other site open in a browser.
@@ -65,19 +65,25 @@ export async function board(set, file, {cols = 4} = {}) {
   return {file, cells: cells.length, ...report}
 }
 // A print of all that is drawn. It lies in the finished film, so that a new mix can tell whether the pictures still are those of film.json.
-export const drawn = ({folder, film, plan}) => createHash('sha1').update(JSON.stringify([film.look, film.hero, film.asOf, film.run, film.zone, film.fade, film.own && readFileSync(join(folder, film.own), 'utf8'), [...new Set(plan.scenes.flatMap(mediaOf).map(m => m.id))].map(id => [id, film.media[id]?.bytes, film.media[id]?.at]), plan.scenes.map(({sounds, hear, hearAt, duck, quiet, ...s}) => s)])).digest('hex').slice(0, 12)
+export const drawn = ({folder, film, plan}) => createHash('sha1').update(JSON.stringify([film.look, film.hero, film.asOf, film.run, film.zone, film.fade, film.own && modules(folder).map(f => readFileSync(f, 'utf8')), [...new Set(plan.scenes.flatMap(mediaOf).map(m => m.id))].map(id => [id, film.media[id]?.bytes, film.media[id]?.at]), plan.scenes.map(({sounds, hear, hearAt, duck, quiet, ...s}) => s)])).digest('hex').slice(0, 12)
 function encoder(out, {fps, crf, preset, audio, title, print, height}) {
   const a = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-i', 'pipe:0', ...(audio ? ['-i', audio, '-map', '0:v', '-map', '1:a', ...AAC] : [])]
   // The colour tags have to sit on the pictures themselves, or players guess from the JPEGs.
   a.push('-vf', `${height ? `scale=-2:${height}:flags=lanczos,` : ''}scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709`, '-c:v', 'libx264', '-preset', preset, '-crf', String(crf), '-profile:v', 'high', '-map_metadata', '-1', ...(title ? ['-metadata', 'title=' + title] : []), '-metadata', 'comment=' + print, '-movflags', '+faststart', out)
   const child = spawn(FFMPEG, a, {stdio: ['pipe', 'ignore', 'pipe']}), closed = once(child, 'close'), free = hold(() => child.kill('SIGKILL')); let err = ''; child.on('close', free); child.stderr.on('data', d => { err += d }); child.stdin.on('error', () => {})
+  // Killed from outside, it has a signal and no code. Then it did not finish, whatever lies on the disk.
+  const broke = () => new Error('ffmpeg stopped before the film was whole: ' + (err || child.signalCode || child.exitCode))
   return {
-    async write(b) { if (child.exitCode !== null) throw new Error('ffmpeg stopped: ' + err); if (!child.stdin.write(b)) await Promise.race([once(child.stdin, 'drain'), closed]) },
-    async end() { child.stdin.end(); const [code] = await closed; if (code) throw new Error('ffmpeg: ' + err) }, kill: () => { child.kill('SIGKILL'); return closed }
+    async write(b) { if (child.exitCode !== null || child.signalCode !== null) throw broke(); if (!child.stdin.write(b)) await Promise.race([once(child.stdin, 'drain'), closed]) },
+    async end() { child.stdin.end(); const [code] = await closed; if (code !== 0) throw broke() }, kill: () => { child.kill('SIGKILL'); return closed }
   }
 }
-// The finished film takes the place of the last one only when all of it is there.
-export const movie = async (set, out, how = {}) => { mkdirSync(dirname(out), {recursive: true}); return {...await whole(out, next => draw(set, next, how)), file: out} }
+// The finished film takes the place of the last one only when all of it is there, and that is read from the file, not taken from the encoder.
+export const movie = async (set, out, how = {}) => { mkdirSync(dirname(out), {recursive: true}); return {...await whole(out, async next => { const made = await draw(set, next, how); complete(next, made.pictures, !!how.audio); return made }), file: out} }
+function complete(file, pictures, sound) {
+  const all = JSON.parse(ff(['-v', 'error', '-count_packets', '-show_entries', 'stream=codec_type,nb_read_packets', '-of', 'json', file], {bin: FFPROBE})).streams, count = kind => Number(all.find(s => s.codec_type === kind)?.nb_read_packets ?? 0)
+  if (count('video') !== pictures || sound && !count('audio')) throw new Error(`the new file holds ${count('video')} of ${pictures} pictures and ${count('audio') ? 'its' : 'no'} sound, so the film of before stays`)
+}
 async function draw(set, out, {fps = 30, from = 0, to = set.plan.seconds, audio, crf = 18, preset = 'medium', title, jobs, progress} = {}) {
   const first = Math.round(from * fps), last = Math.round(Math.min(to, set.plan.seconds) * fps), chunk = fps * 2, workers = Math.max(1, Math.min(jobs ?? Math.min(3, Math.ceil(availableParallelism() / 4)), Math.ceil((last - first) / chunk)))
   if (last <= first) throw new Stop('nothing to render between these two times')
