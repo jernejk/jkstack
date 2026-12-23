@@ -72,6 +72,9 @@ def feed(root, title):
     deny = cfg.get("deny") or {}
     if deny.get("wordsFile") or deny.get("wordsFromDirs"):
         raise Refused("External deny sources cannot be followed. Use a vetted offline copy with inline deny phrases.")
+    state = live / "keeper/record.json"
+    if state.exists() and not validate.marked(json.loads(file_path(state, 64 * MIB).read_bytes())):
+        raise Refused("An earlier version recorded this run and did not note which words were copied from messages. Record it anew.")
     errors, _, data = validate.check(source, cfg)
     if errors or data.get("schema") != 2 or not isinstance(data.get("run"), dict):
         raise Refused("Feed validation failed. Inspect schema 2 and the deny rules locally.")

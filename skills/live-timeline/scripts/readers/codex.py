@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import Batch, clean, owner_text, slug
+from . import Batch, clean, met, owner_text, slug
 
 
 def homes():
@@ -88,7 +88,8 @@ def _file(batch, path, me, lead, name):
             me.setdefault("start", t)
             me["end"] = t
             if r["type"] == "turn_context":
-                me["model"], me["cwd"] = p.get("model") or me.get("model"), p.get("cwd") or me.get("cwd")
+                met(me, p.get("model"))
+                me["cwd"] = p.get("cwd") or me.get("cwd")
                 if me["cwd"] and me["cwd"] not in batch.folders:
                     batch.folders.append(me["cwd"])
             elif p.get("type") == "task_started":
@@ -103,7 +104,7 @@ def _file(batch, path, me, lead, name):
                 _item(batch, lane, lead, t, me.get("cwd"), p.get("item") or {})
     if lead:
         batch.run["start"] = me.get("start")
-    batch.lane(lane, name=name or "Codex", model=me.get("model"), lead=lead or None, parent=None if lead else "lead",
+    batch.lane(lane, name=name or "Codex", model=me.get("model"), models=me.get("models") if lead else None, lead=lead or None, parent=None if lead else "lead",
                start=me.get("start"), end=None if me.get("busy") else me.get("end"), state="running" if me.get("busy") else "done")
 
 

@@ -13,7 +13,7 @@ Three parts, so that a day-long run costs little:
 |---|---|---|
 | Recorder | Reads the harness's transcript, backs up the pictures, clips and sounds of the run before something deletes them, estimates the time left | no tokens |
 | Scout | A small model reads what is new and keeps the moments that matter | about 5k tokens per pass |
-| Teller | A better model redraws the page, only when the scout says there is something to see | about 25k tokens the first time, less for a redraw |
+| Teller | A better model redraws the page, only when the scout says there is something to see | about 25k tokens each time, at most once in 45 minutes |
 
 Resolve `SKILL_DIR` to this folder. Everything the run needs is copied into the run folder, so it keeps working without the skill. Is there a `references/local.md` in it? Read that first: the owner's own defaults, such as name, time zone, private words and where pages go.
 
@@ -30,14 +30,14 @@ python3 "$SKILL_DIR/scripts/init.py" ./my-run --source auto --owner Sam
 Put the run folder outside the repository, or ignore it: it holds private copies. Two things to settle before the first pass:
 
 - **Words that must not appear** (clients, people, places): one per line in a file, `--deny FILE`. They stay out of the page, the exports and every prompt. A word you add to the file later leaves the page with the next pass.
-- **What is backed up:** media in the run's own folders: where it works and writes, its harness's attachments, temporary folders. A file it only names elsewhere is left alone and counted, on the page too. `python3 live/record.py --root FOLDER` lets it take from one more folder.
+- **What is backed up:** media in the run's own folders: where it works and writes, its harness's attachments, temporary folders. A file it only names elsewhere is left alone and counted, on the page too. `python3 live/record.py --root FOLDER` lets it take from one more folder. Nothing opens a folder called `private`, unless the run itself works in there.
 
 Then, from the run folder:
 
 - **It is running:** `python3 live/watch.py start --hours 12 --tell --serve 8471`. A small detached process records every ten minutes and lets the models tell. You don't wait for it and your context stays free. Without `--tell` nothing is spent and the page still shows results, pictures, feedback, lanes and the time left.
 - **It is finished:** `python3 live/tell.py --deep`.
 
-Models read what the run and its helpers said, so only the lead's own provider is asked: Haiku 5.5 and Sonnet 5.6 for a Claude run, Luna 6 and Sol 6.2 for a Codex run. If its command is missing, no model is asked and you are told what can be set. A day has a limit of 400,000 tokens and 16 redraws, checked before every call. Presets, limits and other commands: `python3 live/tell.py --help`. Never raise the limits in `keeper/config.json` or add a provider without the owner's word. No model command here? `live/tell.py --print scout` gives the prompt, `--apply scout FILE` takes any agent's answer.
+Models read what the run and its helpers said, so only the lead's own provider is asked: Haiku 5.5 and Sonnet 5.6 for a Claude run, Luna 6 and Sol 6.2 for a Codex run. If its command is missing, or the lead was switched from one provider to the other, no model is asked and you are told what can be set. A day has a limit of 400,000 tokens and 16 redraws, checked before every call. Presets, limits and other commands: `python3 live/tell.py --help`. Never raise the limits in `keeper/config.json` or add a provider without the owner's word. No model command here? `live/tell.py --print scout` gives the prompt, `--apply scout FILE` takes any agent's answer.
 
 ## 2. Say what kind of work it is
 

@@ -148,6 +148,14 @@ class Film(unittest.TestCase):
         self.assertIn("A message from", review)
         self.assertIn("A helper finished", review)
 
+    def test_a_record_that_does_not_say_which_words_were_copied_is_refused(self):
+        state = self.live / "keeper/record.json"
+        state.write_text(json.dumps({"n": 3, "lanes": {}}))
+        self.call(FILM, "plan", self.run_dir, self.cut, ok=False, rejection="An earlier version recorded this run")
+        self.assertFalse(self.cut.exists())
+        state.write_text(json.dumps({"v": 2, "n": 3, "lanes": {}}))
+        self.plan()
+
     def test_reviewed_sources_must_still_be_visible(self):
         image = {"path": "tile.png"}
         event = self.source["events"][0]

@@ -9,6 +9,8 @@ import json
 import os
 import re
 import sys
+import unicodedata
+import zlib
 from urllib.parse import unquote, urlsplit
 from datetime import datetime
 from pathlib import Path
@@ -25,10 +27,24 @@ CODES = frozenset("advice batch better causedBy chapter env k kind lenses phase 
 OURS = re.compile(r"[aceyr]\d+(\.\d+)?|\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:\d\d)|live/media/a\d+-[0-9a-f]{8}[\w.-]*")  # an id, a time or a file name that the tools made
 NUMBERS = frozenset("value of from to x y".split())  # fields whose number somebody chose to show
 RAW = ("title", "summary", "why", "ask")  # fields that may hold words copied as somebody wrote them; an event's "raw" names those that do
+MARKS = 2  # the version of keeper/record.json from which on the recorder writes "raw" into the events
+LOWER, UPPER = ("".join(filter(test, map(chr, range(0x530)))) for test in (str.islower, str.isupper))  # Latin, Greek and Cyrillic
+INVISIBLE = re.compile("[\u00ad\u034f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]")
+ENCODED = re.compile(r"(?<!\S)\S*%[0-9A-Fa-f]{2}\S*")  # from the start of a word only, so that a long one takes no longer than it has to
 
 
 class Unreadable(SystemExit, ValueError):
     """The config or the deny list cannot be read, so nobody knows what must stay out. It ends a command with the reason, unless the caller catches it."""
+
+
+def marked(state):
+    """False for a record from before MARKS: nobody can say which words of its feed were copied, so nothing of it may leave this machine."""
+    return not state or state.get("v", 1) >= MARKS
+
+
+def seen(text):
+    """A text as the eye reads it: a letter and its accent are one character, and there are no invisible ones."""
+    return text if text.isascii() else INVISIBLE.sub("", unicodedata.normalize("NFKC", text))
 
 
 def config():
@@ -44,15 +60,15 @@ def config():
 def deny_terms(cfg):
     """(words, phrases) that must stay out."""
     deny = cfg.get("deny") or {}
-    words, phrases, path = set(), {p.lower() for p in deny.get("phrases", [])}, ""
+    words, phrases, path = set(), {seen(p).lower() for p in deny.get("phrases", [])}, ""
     try:
         for path in deny.get("wordsFromDirs", []):
             for n in [p.name for p in Path(path).expanduser().iterdir() if p.is_dir()]:
-                words |= {w.lower() for w in re.findall(r"[A-Za-z]{4,}", n) if w.lower() not in GENERIC}
+                words |= {w.lower() for w in re.findall(r"[^\W\d_]{4,}", seen(n)) if w.lower() not in GENERIC}
         path = deny.get("wordsFile")
         for line in Path(path).expanduser().read_text(encoding="utf-8-sig").splitlines() if path else []:
             if line.strip() and not line.startswith("#"):
-                (phrases if " " in line.strip() else words).add(line.strip().lower())
+                (phrases if " " in line.strip() else words).add(seen(line.strip()).lower())
     except (OSError, UnicodeError) as exc:
         raise Unreadable(f"the deny list in live/keeper/config.json names {path}, which cannot be read ({getattr(exc, 'strerror', None) or 'not UTF-8 text'})") from None
     return words, phrases
@@ -61,7 +77,7 @@ def deny_terms(cfg):
 def _edge(char):
     """Where a denied word may begin or end. Another letter makes another word of it, but a line, a digit, or a capital inside a name does not."""
     if char.isalpha():
-        return r"(?:(?<![^\W\d_])|(?![^\W\d_])|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))"
+        return rf"(?:(?<![^\W\d_])|(?![^\W\d_])|(?<=[{LOWER}])(?=[{UPPER}])|(?<=[{UPPER}])(?=[{UPPER}][{LOWER}]))"
     return r"(?:(?<!\d)|(?!\d))" if char.isdigit() else ""
 
 
@@ -86,13 +102,14 @@ def denied(value, cfg):
                 yield from texts(x, k)
         elif isinstance(v, str) and key not in CODES and not OURS.fullmatch(v) or key in NUMBERS and type(v) in (int, float):
             yield str(v)
-    return {m[0].lower() for text in texts(value) for m in rx.finditer(text)} if rx else set()
+    return {m[0].lower() for text in texts(value) for form in {text, unquote(text)} for m in rx.finditer(seen(form))} if rx else set()
 
 
 def hider(cfg):
     """A function that takes the denied terms out of a text, a list or an object before it reaches a file the page reads, or a model. ••• stands
     for the term, x in an id, and a link that holds one is dropped. The files under keeper/ keep the words; they are never served."""
     rx = deny_rx(cfg)
+    address = lambda m: "•••" if rx.search(seen(unquote(m[0]))) else m[0]  # %C5%A0 is a letter, too
 
     def hide(v, key=""):
         if isinstance(v, dict):
@@ -100,9 +117,13 @@ def hider(cfg):
         if isinstance(v, list):
             return [hide(x, key) for x in v]
         if isinstance(v, str) and key not in CODES and not OURS.fullmatch(v):
+            text = ENCODED.sub(address, v)
+            if text == v and not rx.search(seen(v)):
+                return v
             if key in ("id", "lane"):
-                return rx.sub("x", v)
-            return "" if re.match(r"https?://\S+$", v) and rx.search(v) else rx.sub("•••", v)
+                name = rx.sub("x", seen(v))
+                return f"x{zlib.crc32(v.encode()):08x}" if rx.search(seen(unquote(name))) else name
+            return "" if re.match(r"https?://\S+$", v) else rx.sub("•••", seen(text))
         return "•••" if key in NUMBERS and type(v) in (int, float) and rx.search(str(v)) else v
     return hide if rx else lambda v, key="": v
 
@@ -142,6 +163,14 @@ UNSAFE_ID = re.compile(r"\.\.|%2[ef]|%5c", re.I)
 
 def valid_id(value):
     return isinstance(value, str) and bool(ID_RE.fullmatch(value)) and not UNSAFE_ID.search(value)
+
+
+def shut(folder, homes):
+    """True for a folder that is called private or lies in one. The folders the run works in (homes) are open, wherever they are."""
+    here = Path(folder).resolve()
+    home = next((h for h in homes if h == here or h in here.parents), None)
+    temp = here.parts[1:2] == ("private",) and here.parts[2:3] in (("var",), ("tmp",), ("etc",))  # where macOS keeps /tmp
+    return any(p.name.lower() == "private" and not (temp and len(p.parts) == 2) and not (home and (p == home or p in home.parents)) for p in (here, *here.parents))
 
 
 def private_path(path, root):

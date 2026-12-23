@@ -24,7 +24,7 @@ def plain(text):
     text = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", text)
     lines = [x.strip() for x in text.splitlines()]
     lines = [x for x in lines if x and not re.match(r"[|#>]|[-*_]{3,}$", x)]
-    return re.sub(r"\s+", " ", re.sub(r"[*`_]{1,3}(?=\S)|(?<=\S)[*`_]{1,3}", "", " ".join(re.sub(r"^([-*•]|\d+[.)])\s+", "", x) for x in lines))).strip()
+    return re.sub(r"\s+", " ", re.sub(r"(?<![^\W_])[*`_]{1,3}(?=\S)|(?<=\S)[*`_]{1,3}(?![^\W_])", "", " ".join(re.sub(r"^([-*•]|\d+[.)])\s+", "", x) for x in lines))).strip()
 
 
 def gist(text, limit=220):
@@ -69,6 +69,9 @@ def build(s, data, hide=lambda v: v):
     have = {x["id"]: x for x in data.get("lanes") or []}
     owner = next((x["id"] for x in have.values() if x.get("human")), None)
     taken = set(filter(None, known.values()))
+    # Denied words go before the text is shortened and cleaned, which could join or cut them, and once more in add().
+    cover = lambda text: hide(text) or (text and "•••")
+    short, line = lambda text, limit=220: gist(cover(text), limit), lambda text: words(cover(text))
 
     def add(key, **event):
         event, loose = hide(event), key.startswith(("end:", "ship:"))  # the scout may have given these another kind
@@ -98,7 +101,7 @@ def build(s, data, hide=lambda v: v):
         if begin is None or (busy and f"end:{lid}" in known):
             again = begin is not None
             begin = add(f"lane:{lid}", time=last.get("t") if again else lane["start"], lane=lid, kind="start", importance=1, state="running" if busy else lane["state"],
-                        title=words(f"{name} again" if again else name), summary=gist(lane.get("name") or name), model=model, thread=lane.get("thread"),
+                        title=line(f"{name} again" if again else name), summary=short(lane.get("name") or name), model=model, thread=lane.get("thread"),
                         end=None if busy else lane.get("end"))
             known.pop(f"end:{lid}", None)
         elif not busy and f"end:{lid}" not in known:
@@ -106,20 +109,20 @@ def build(s, data, hide=lambda v: v):
         if not busy and f"end:{lid}" not in known:
             failed, judge = lane["state"] == "failed", re.match(r"(re-?)?(review|check|audit|verify)", name, re.I)
             add(f"end:{lid}", time=lane.get("end") or last.get("t"), lane=lid, kind="fail" if failed else "review" if judge else "success", importance=2, causedBy=[begin],
-                title=words(f"{name.rstrip('…')} {'failed' if failed else 'finished'}"), summary=gist(last.get("text")) or "It finished without a report.", raw=["summary"])
+                title=line(f"{name.rstrip('…')} {'failed' if failed else 'finished'}"), summary=short(last.get("text")) or "It finished without a report.", raw=["summary"])
     for y in s["owner"]:
         if y["id"] not in known and owner:
-            add(y["id"], time=y["t"], lane=owner, kind="nudge", importance=2, title=words(y["text"]), summary=gist(y["text"]) or "A message without words.",
-                why=f"Answers: {gist(y['asked'])}" if y.get("asked") else None, raw=["title", "summary", *(["why"] if y.get("asked") else [])])
+            add(y["id"], time=y["t"], lane=owner, kind="nudge", importance=2, title=line(y["text"]), summary=short(y["text"]) or "A message without words.",
+                why=f"Answers: {short(y['asked'])}" if y.get("asked") else None, raw=["title", "summary", *(["why"] if y.get("asked") else [])])
     for x in s["ships"]:
         key = f"ship:{x['t']}:{x['kind']}"
         if x["kind"] in ("pr", "deploy") and key not in known:
-            add(key, time=x["t"], lane=x["lane"], kind="success", importance=2 if x["kind"] == "pr" else 1, title=words(x["text"]), summary=gist(x["text"]),
+            add(key, time=x["t"], lane=x["lane"], kind="success", importance=2 if x["kind"] == "pr" else 1, title=line(x["text"]), summary=short(x["text"]),
                 links=[{"label": "Pull request", "path": x["url"]}] if x.get("url") else None)
     asks = {f"ask:{a['t']}": a for a in s["asks"]}
     for key, a in asks.items():
         if key not in known:
-            add(key, time=a["t"], lane=a.get("lane") or "lead", kind="blocked", importance=3, state="open", title="Waits for an answer", summary=gist(a["text"]), ask=gist(a["text"], 400), raw=["summary", "ask"])
+            add(key, time=a["t"], lane=a.get("lane") or "lead", kind="blocked", importance=3, state="open", title="Waits for an answer", summary=short(a["text"]), ask=short(a["text"], 400), raw=["summary", "ask"])
     for key, eid in list(known.items()):
         if key.startswith("ask:") and key not in asks and eid:
             out["edit"][eid] = {"state": "cleared"}

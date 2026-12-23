@@ -6,13 +6,19 @@
   python3 live/brief.py --blockers      # only what is waiting on the owner
 """
 import argparse
-import sys
 import json
 import re
+import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-FEED = Path(__file__).resolve().parent / "events.json"
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE))
+import validate  # noqa: E402
+from export_visibility import unsaid  # noqa: E402
+
+FEED = HERE / "events.json"
 MARK = {"start": "▶", "update": "·", "success": "✓", "breakthrough": "★", "fail": "✕", "blocked": "!", "nudge": "◆",
         "jk": "◆", "decision": "⬢", "orchestrator": "⬢", "review": "△", "spend": "$", "sealed": "🔒"}
 
@@ -75,6 +81,13 @@ def main():
             print("Nothing is waiting on you.")
         return
 
+    # An update is for somebody else: words that were copied as somebody typed them stay out of all of it.
+    state = HERE / "keeper/record.json"
+    if state.is_file() and not validate.marked(json.loads(state.read_text(encoding="utf-8"))):
+        sys.exit("an earlier version recorded this page, and it did not note which words were copied from messages: start again with init.py --force and record it anew")
+    typed = {e["id"] for e in ev if "title" in (e.get("raw") or [])}
+    ev = [unsaid(e, run.get("owner")) for e in ev]
+    blockers = [e for e in ev if e["kind"] in ("blocked", "blocker") and e.get("state") != "cleared"]
     h = d.get("headline") or {}
     out = [f"{run.get('title', 'Progress')} — update {now:%a %d %b %H:%M}", ""]
     if (h.get("status") or {}).get("text"):
@@ -84,9 +97,8 @@ def main():
         out.append(f"Progress: {p['value']} of {p['of']} {p.get('label', '')}".rstrip())
     if (h.get("best") or {}).get("text"):
         out.append(f"Best so far: {h['best']['text']}" + (f" ({h['best']['note']})" if h["best"].get("note") else ""))
-    # An update is for somebody else: words that were copied as somebody typed them ("raw" names the fields) stay out.
-    say = lambda e, k: f" — {e[k]}" if e.get(k) and k not in e.get("raw", []) else ""
-    beats = [e for e in ev if t(e["time"]) >= since and "title" not in e.get("raw", []) and (e["importance"] >= 2 or e in blockers) and e["kind"] != "spend"]
+    say = lambda e, k: f" — {e[k]}" if e.get(k) else ""
+    beats = [e for e in ev if t(e["time"]) >= since and e["id"] not in typed and (e["importance"] >= 2 or e in blockers) and e["kind"] != "spend"]
     out += ["", "What happened:" if a.since == "all" else f"Since {since.strftime('%a %H:%M' if since.date() != now.date() else '%H:%M')}:"]
     line = lambda e: f"- {hm(e)} {MARK.get(e['kind'], '·')} {e['title']}{say(e, 'summary')}"
     chapters = {c["id"]: c for c in d.get("chapters", [])}

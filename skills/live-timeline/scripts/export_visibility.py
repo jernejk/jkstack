@@ -19,7 +19,7 @@ def unsaid(event, owner, said=None):
     raw = [k for k in event.get("raw") or [] if k in validate.RAW]
     out = {k: v for k, v in event.items() if k != "raw" and k not in raw}
     if "title" in raw:
-        out["title"] = said or f"A message from {owner or 'the owner'}"
+        out["title"] = said or ("A question is open" if event.get("kind") in ("blocked", "blocker") else f"A message from {owner or 'the owner'}")
     return {"summary": "", **out}
 
 

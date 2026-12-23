@@ -13,7 +13,7 @@ Item keys: t (ISO 8601 with offset), lane, kind, and per kind
   plan    steps [{text, state}]        the agent's own to-do list
   note    text                         compaction, interruption, usage limit
 
-Batch.folders are the folders the harness itself names: where a session works, where it keeps attachments. record.py takes files only from
+Batch.lanes have a name, a state, times and the model; the lead's lane also has "models", all that ever wrote in it. Batch.folders are the folders the harness itself names: where a session works, where it keeps attachments. record.py takes files only from
 those and from folders the run writes in. opts["hide"] takes denied words out of a name before a lane is called after it.
 """
 import importlib
@@ -35,6 +35,14 @@ class Batch:
 
     def lane(self, lid, **kw):
         self.lanes.setdefault(lid, {"id": lid}).update({k: iso(v) if k in ("start", "end") else v for k, v in kw.items() if v is not None})
+
+
+def met(me, model):
+    """Note a model that wrote into this transcript: it may be switched halfway. me["models"] holds all of them, me["model"] the last."""
+    if model and not str(model).startswith("<"):  # <synthetic> is the harness speaking
+        me["model"] = model
+        if model not in me.setdefault("models", []):
+            me["models"].append(model)
 
 
 def iso(value):

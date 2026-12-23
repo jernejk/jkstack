@@ -192,6 +192,8 @@ def check():
     """(the config, the feed) when the feed passes every check, deny list included."""
     cfg = json.loads(validate.CONFIG.read_text(encoding="utf-8"))
     validate.deny_terms(cfg)  # says so when the list cannot be read
+    if not validate.marked(read("keeper/record.json")):
+        raise ValueError("an earlier version recorded this page, and it did not note which words were copied from messages. Start again with init.py --force and record it anew")
     feed = take("live/events.json")
     if feed is None:
         raise ValueError("live/events.json is not a regular file in this folder")

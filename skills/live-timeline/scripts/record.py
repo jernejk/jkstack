@@ -72,12 +72,16 @@ def jload(path, default):
         return default
 
 
-def jsave(path, data):
+def tsave(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
+
+
+def jsave(path, data):
+    tsave(path, json.dumps(data, ensure_ascii=False, indent=1) + "\n")
 
 
 @contextlib.contextmanager
@@ -187,15 +191,24 @@ def recover():
             os.truncate(SIGNALS, state["size"])
 
 
+def ready(cfg, state):
+    """Stops, before anything is written or forgotten, when nobody can say what must stay out."""
+    validate.deny_terms(cfg)
+    if not validate.marked(state):
+        raise validate.Unreadable("an earlier version recorded this page, and it did not note which words were copied from messages. "
+                                  "Start again with init.py --force, which keeps the old page beside the new one")
+
+
 class Recorder:
     def __init__(self, cfg):
         self.cfg, self.rec, self.hide = cfg, cfg.get("record") or {}, validate.hider(cfg)
+        self.state = jload(STATE, {"v": validate.MARKS, "n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [],
+                                   "checks": [], "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}})
+        ready(self.cfg, self.state)
         recover()
-        self.state = jload(STATE, {"n": 0, "cursors": {}, "lanes": {}, "bins": {}, "counts": {}, "now": {}, "owner": [], "ships": [], "checks": [],
-                                   "asks": [], "plan": {}, "run": {}, "bases": [], "seen": {}})
-        for key, empty in (("roots", []), ("outside", {}), ("watched", {}), ("led", {})):
+        for key, empty in (("roots", []), ("homes", []), ("outside", {}), ("watched", {}), ("led", {})):
             self.state.setdefault(key, empty)
-        self.given = [str(WORK), *TEMP, *(str(Path(x).expanduser().resolve()) for x in self.rec.get("roots") or [])]
+        self.given = [str(WORK), *TEMP, *(str(Path(x).expanduser().resolve()) for x in self.rec.get("roots") or [] if not self.shut(Path(x).expanduser()))]
         self.vault, self.new, self.arts, self.waiting = vault.load(), [], 0, 0
         self.state.setdefault("told_art", [i["id"] for i in self.vault["items"]] if self.state["n"] else [])
         self.known_art = set(self.state["told_art"])
@@ -203,9 +216,16 @@ class Recorder:
     def sig(self, t, kind, lane, text="", **kw):
         self.new.append({"n": 0, "t": t, "k": kind, "lane": lane, **({"x": text} if text else {}), **{k: v for k, v in kw.items() if v}})
 
-    def works_in(self, folder, since=None):
+    def shut(self, folder):
+        """True for a private folder that is not simply where the run lives."""
+        return validate.shut(folder, [WORK.resolve(), *map(Path, self.state["homes"])])
+
+    def works_in(self, folder, since=None, home=False):
+        """Files from here may be taken. home: the harness says that it works here. The first of them may be private; no later one, and no edit, opens a private folder."""
         root = root_of(str(folder), since)
-        if root and root not in self.state["roots"]:
+        if root and home and root not in self.state["homes"] and not (self.state["homes"] and self.shut(root)):
+            self.state["homes"].append(root)
+        if root and root not in self.state["roots"] and not self.shut(root):
             self.state["roots"].append(root)
 
     def ours(self, path):
@@ -376,6 +396,9 @@ class Recorder:
             base = base if base.is_absolute() else WORK / base
             fixed = Path(*itertools.takewhile(lambda part: not re.search(r"[*?\[]", part), base.parts))
             root = (fixed.parent if fixed.is_file() else fixed).resolve()
+            if self.shut(root):
+                print(f"warn: {pattern} lies in a folder called private; nothing is taken from it")
+                continue
             for p in base.rglob("*") if base.is_dir() else [base] if base == fixed else fixed.glob(str(base.relative_to(fixed))):
                 with contextlib.suppress(OSError):
                     real = p.resolve()
@@ -404,10 +427,12 @@ class Recorder:
             jsave(feed.FEED, clean)
         if validate.denied(page, self.cfg):
             jsave(front.FRONT, front.hidden(page))
-        for own in (HERE / "front").glob("*.html"):
+        for own in [] if (HERE / "front").is_symlink() else (HERE / "front").glob("*.html"):
+            if own.is_symlink() or not own.is_file():  # the server follows no link, and what it leads to is not ours to change
+                continue
             text = own.read_text(encoding="utf-8", errors="replace")
             if validate.denied(text, self.cfg):
-                own.write_text(self.hide(text), encoding="utf-8")
+                tsave(own, self.hide(text))
 
     def lanes(self, batch, spec):
         s = self.state
@@ -420,7 +445,8 @@ class Recorder:
                     self.sig(lane.get("end") or lane["start"], "lane", lid, "finished" if lane["state"] == "done" else "failed", bad=lane["state"] == "failed")
             s["lanes"][lid] = {**(old or {}), **lane, "end": lane.get("end")}
             if lane.get("lead"):
-                s["led"][spec] = lane.get("model") or spec.split(":")[0]  # whose model wrote this transcript: tell.provider()
+                was = s["led"].get(spec) or []
+                s["led"][spec] = [*was, *(m for m in lane.get("models") or [] if m not in was)]  # all that wrote this transcript, also before a switch: tell.provider()
         run = {k: v for k, v in batch.run.items() if v}
         starts = [x for x in (s["run"].get("start"), run.get("start")) if x]
         s["run"].update(run)
@@ -441,7 +467,7 @@ class Recorder:
                 continue
             self.lanes(batch, spec)
             for folder in batch.folders:
-                self.works_in(folder)
+                self.works_in(folder, home=True)
             start = self.state["run"].get("start")
             for item in batch.items:  # before the messages, which may show a file from a folder the run writes in only later
                 path = (item.get("input") or {}).get("path") or ""
@@ -578,16 +604,26 @@ def main():
         return
     cfg = validate.config()
     rec = cfg.setdefault("record", {})
+    homes = [WORK.resolve(), *map(Path, jload(STATE, {}).get("homes") or [])]
     for key, given in (("sources", a.source), ("watch", a.watch), ("roots", a.root)):
         for value in given:
             if key == "sources":
                 readers.parse(value)
+            else:
+                path = (WORK if key == "watch" else Path.cwd()) / Path(value).expanduser()
+                if validate.shut(path, homes):
+                    sys.exit(f"{value} lies in a folder called private, and nothing is taken from there. Copy what the page may show to another folder")
+                value = str(path.resolve()) if key == "roots" else value  # the watcher may run elsewhere
             if value not in rec.setdefault(key, []):
                 rec[key].append(value)
     if a.source or a.watch or a.root:
         jsave(validate.CONFIG, cfg)
     with alone():
         if a.again:
+            try:
+                ready(cfg, jload(STATE, {}))
+            except validate.Unreadable as exc:
+                sys.exit(f"nothing forgotten and nothing recorded: {exc}")
             for path in (STATE, SIGNALS):
                 path.unlink(missing_ok=True)
         print(once(whole=True))

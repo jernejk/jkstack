@@ -9,7 +9,7 @@ import os
 import time
 from pathlib import Path
 
-from . import Batch, clean, owner_text, shared, short, slug
+from . import Batch, clean, met, owner_text, shared, short, slug
 
 WANTED = (b'{"parentUuid"', b'{"type":"custom-title"', b'{"type":"summary"')
 SETTLED = 90  # seconds without a new line: a message at the end is then the end of the turn, not a remark before the next tool call
@@ -91,7 +91,7 @@ def _file(batch, path, me, lead, name=None, model=None, finished=None):
         content = m.get("content")
         parts = [{"type": "text", "text": content}] if isinstance(content, str) else content if isinstance(content, list) else []
         if r["type"] == "assistant":
-            me["model"] = m.get("model") or me.get("model")
+            met(me, m.get("model"))
             for b in parts:
                 if b.get("type") == "text" and (b.get("text") or "").strip():
                     batch.add(t, lane, "say", text=b["text"])
@@ -129,7 +129,7 @@ def _file(batch, path, me, lead, name=None, model=None, finished=None):
     if done and last and last["t"] != me.get("told"):
         me["told"] = last["t"]
         batch.add(last["t"], lane, "final", text=last["text"], ok=True)
-    batch.lane(lane, name=name or batch.run.get("title") or path.stem, model=model or me.get("model"), lead=lead or None,
+    batch.lane(lane, name=name or batch.run.get("title") or path.stem, model=model or me.get("model"), models=me.get("models") if lead else None, lead=lead or None,
                parent=None if lead else "lead", start=me.get("start"), end=me.get("end") if done else None,
                state="done" if done else "running")
 

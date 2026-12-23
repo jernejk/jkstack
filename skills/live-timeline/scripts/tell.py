@@ -119,8 +119,13 @@ FAMILY = {"claude": re.compile(r"claude|((\w+\.)?anthropic\.)?claude-.+|(opus|so
 
 def provider(s):
     """Whose models led the work: claude or codex. None when a transcript is of neither, when nobody can say, or when both led a part of it."""
-    found = {next((family for family, names in FAMILY.items() if names.fullmatch(x)), None) for x in (s.get("led") or {}).values()}
+    found = {next((family for family, names in FAMILY.items() if names.fullmatch(x)), None) for x in led(s)}
     return found.pop() if len(found) == 1 else None
+
+
+def led(s):
+    """Every model that led a part of the work, also one that somebody switched away from: the transcript holds its messages."""
+    return sorted({m for spec, models in (s.get("led") or {}).items() for m in models or [spec.split(":")[0]]})
 
 
 def roles(cfg, s):
@@ -143,7 +148,7 @@ def nobody(s):
     """Why no model was picked, and what to do about it."""
     family = provider(s)
     why = f"the work ran on {'Claude' if family == 'claude' else 'Codex'}, and there is no {family} command here" if family else \
-        "it is not clear that one provider's model led this work (" + ", ".join(sorted(set((s.get("led") or {}).values())) or ["no model named"]) + ")"
+        "it is not clear that one provider's model led this work (" + ", ".join(led(s) or ["no model named"]) + ")"
     return (f"{why}. Another provider would see the transcript, so that is the owner's choice: set tell.scout and tell.teller in live/keeper/config.json, "
             "or use --print and --apply")
 
@@ -190,7 +195,7 @@ def ask_claude(who, system, prompt, images, folder, cap):
     use = {"in": sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")), "out": u.get("output_tokens") or 0, "usd": round(last.get("total_cost_usd") or 0, 5)}
     if last.get("type") != "result" or last.get("is_error"):
         raise Failed(str(last.get("result") or run.stderr or run.stdout)[-400:].strip() or "claude gave no answer", use if use["in"] else {})
-    return last.get("result") or "", use
+    return last.get("result") or "", use if use["in"] else {}
 
 
 # Codex sends a long tool list with every call. None of these is needed to read text and answer.
@@ -207,13 +212,14 @@ def ask_codex(who, system, prompt, images, folder, cap):
            "-c", 'web_search="disabled"', "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--json", "-o", str(answer),
            *flags_of_exec("--ignore-user-config", "--ignore-rules"), *[x for f in SPARE if f in known for x in ("--disable", f)], *[x for i in images for x in ("-i", str(i))], "-"]
     run = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", cwd=folder, timeout=900, env=bare_env())
-    if not answer.is_file():
-        raise RuntimeError((run.stderr or run.stdout)[-400:].strip() or "codex gave no answer")
-    use = {"in": 0, "out": 0}
+    use = {}
     for row in run.stdout.splitlines():
         if '"usage"' in row and row.startswith("{"):
-            u = json.loads(row).get("usage") or {}
-            use = {"in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0}
+            with contextlib.suppress(ValueError, AttributeError):
+                u = json.loads(row).get("usage") or {}
+                use = {"in": u.get("input_tokens") or 0, "out": u.get("output_tokens") or 0} if u.get("input_tokens") else use
+    if run.returncode or not answer.is_file():
+        raise Failed((run.stderr or run.stdout)[-400:].strip() or "codex gave no answer", use)
     return answer.read_text(encoding="utf-8"), use
 
 
@@ -284,7 +290,7 @@ def scout_prompt(chunk, s, story, limit, most, again=False):
     lenses = front.load().get("lenses") or []
     beats = [e for e in story["events"] if e.get("kind") not in ("start", "nudge")][-10:]
     lines = [f"Work: {story['run'].get('title')}. Started {local(s['run']['start'])}, now {local(s['last'])}." + (f" Kind of work so far: {', '.join(lenses)}." if lenses else ""),
-             "The owner's messages: " + ("; ".join(f"{y['id']} \"{feed.gist(y['text'], 140)}\"" for y in s["owner"][-12:]) or "none yet") + "."]
+             "The owner's messages: " + ("; ".join(f"{y['id']} \"{feed.gist(hidden(y['text']), 140)}\"" for y in s["owner"][-12:]) or "none yet") + "."]
     lines.append("Chapters so far: " + "; ".join(c["title"] for c in story["chapters"]) + "." if story["chapters"] else "There is no chapter yet; the first one starts at the first line.")
     if beats:
         lines.append("You wrote last: " + "; ".join(e["title"] for e in beats) + ".")
@@ -517,6 +523,7 @@ class Pass:
         self.s, self.pulse = load(record.STATE, None), load(record.PULSE, None)
         if not self.s or not self.pulse:
             sys.exit("nothing recorded yet; run live/record.py first")
+        record.ready(self.cfg, self.s)
         self.rows = record.rows()
         self.scout, self.teller = roles(self.cfg, self.s)
 
@@ -545,16 +552,22 @@ class Pass:
         began = time.time()
         try:
             text, use = ask(who, system, prompt, images, ANSWER[what])
-            del call["guess"]
-            call.update(use)
+            self.booked(call, use)
         except Failed as exc:
-            call.update(exc.use)
+            self.booked(call, exc.use)
             raise
         finally:
             call["sec"] = round(time.time() - began, 1)
             record.jsave(STATE, self.book)
         (KEEPER / f"last-{what}.txt").write_text(text, encoding="utf-8")
         return answer_of(text)
+
+    @staticmethod
+    def booked(call, use):
+        """What the call used, when its command said so. Otherwise the estimate stands, marked as a guess."""
+        if use:
+            del call["guess"]
+            call.update(use)
 
     def ago(self, key):
         t = self.book.get(key)

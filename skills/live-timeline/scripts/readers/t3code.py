@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import Batch, clean, iso, owner_text, shared, short, slug
+from . import Batch, clean, iso, met, owner_text, shared, short, slug
 
 T = "orchestration_v2_projection_"
 BUSY = ("running", "starting", "queued", "preparing", "waiting", "pending")
@@ -44,6 +44,14 @@ def folders(con, ids, path):
     except sqlite3.Error:  # another version of T3 may keep it elsewhere
         own = []
     return [*own, str(path.parent / "attachments"), os.path.expanduser("~/.codex/generated_images")]
+
+
+def led_by(con, tid):
+    """The models of all runs of a thread: its owner can switch from one provider to another."""
+    try:
+        return [r[0] for r in con.execute(f"select json_extract(payload_json,'$.modelSelection.model') from {T}runs where thread_id=? order by ordinal", (tid,)) if r[0]]
+    except sqlite3.Error:  # another version of T3 may keep it elsewhere
+        return []
 
 
 def back(stamp, seconds=5):
@@ -89,7 +97,10 @@ def _read(con, ref, cursor, opts, path):
         busy = bool(runs) and runs[-1]["status"] in BUSY
         last = runs[-1]["status"] if runs else "completed"
         ended = None if busy else runs[-1]["completed_at"] if runs and runs[-1]["completed_at"] else row["updated_at"]
-        batch.lane(lane, name=title[tid], short="Lead" if lead else short(title[tid], common), model=(info.get("modelSelection") or {}).get("model"), thread=tid, lead=lead or None,
+        model = (info.get("modelSelection") or {}).get("model")
+        for m in [*led_by(con, tid), model] if lead else []:
+            met(me, m)
+        batch.lane(lane, name=title[tid], short="Lead" if lead else short(title[tid], common), model=model, models=me.get("models"), thread=tid, lead=lead or None,
                    parent=None if lead else known.get((info.get("lineage") or {}).get("parentThreadId"), {}).get("lane", "lead"),
                    start=iso(row["created_at"]), state="running" if busy else "failed" if last in ("failed", "error") else "done",
                    end=iso(ended) if ended else None)
