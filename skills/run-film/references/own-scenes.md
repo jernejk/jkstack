@@ -23,7 +23,8 @@ export {throw_ as throw}
 - The function gets second `t` of the scene and draws that moment. It remembers nothing and asks no clock and no random number, because pictures are drawn out of order by several browsers. Use `noise(i)` for scatter.
 - Everything is placed in a picture of 1920 × 1080. Words end at 1006 so that a player's controls don't cover them.
 - `at` in `film.json` gives moments in beats; they arrive as seconds in `s.marks`. So your scene lands on the music and the checks know about it. Set `beats` or `seconds`, or it stays as long as its words need.
-- Automatic sounds don't know your scene. Add `"sounds": [{"play": "bell", "beat": 6}]`.
+- Automatic sounds don't know your scene. Add `"sounds": [{"play": "bell", "beat": 6}]`, one for each turn.
+- Files it draws from belong into the scene's `"media"`, so that they are copied and known. Data goes into a module beside it: `import rows from '/film/rows.mjs'`.
 
 ## What the kit has
 
@@ -41,5 +42,21 @@ export {throw_ as throw}
 | `g.T` | the colours: `bg fg soft card line accent onAccent second good bad warn ink paper glow` |
 
 `part(t, from, to)` goes from 0 to 1 between two seconds. `inOut`, `out` and `back` shape it. `g.ctx` is the canvas itself for anything else. A function named `overlay(g, film, scenes, time)` is drawn over the whole film.
+
+## A built-in scene inside yours
+
+Several drawings on one wall, or a drawing in the corner of a clip: draw the built-in scene on a canvas of its own and put that where you want it.
+
+```js
+import {makeKit} from '/engine/kit.mjs'
+import * as scenes from '/engine/scenes.mjs'
+import {plan} from '/engine/plan.mjs'
+
+async function tile(g, scene, t, box) {                       // scene: one line as in film.json
+  const s = {...plan({scenes: [scene]}, null).scenes[0], n: 2, last: false}, c = new OffscreenCanvas(960, 540), x = c.getContext('2d'); x.scale(.5, .5)
+  const kit = makeKit(x, g.T, g.media, (id, seconds) => g.shot({id, from: seconds}, 0)); kit.main = g.main; kit.zone = g.zone
+  await scenes[scene.type](kit, s, Math.min(t, s.d - .05)); g.card(c, box)
+}
+```
 
 Look with `FILM still <folder> --at 12.4,13,13.6`: three moments of one movement show more than one. What is smaller than 40 pixels is reported.

@@ -57,7 +57,7 @@ export function mix({film, plan, cues, song, folder, out, log = () => {}}) {
     const e = film.sounds?.[name] ? {file: join(folder, film.sounds[name].file ?? film.sounds[name]), ...film.sounds[name]} : kinds[name] && {...kinds[name], file: join(ASSETS, 'sounds', kinds[name].file)}; if (!e || !existsSync(e.file)) throw new Stop(`no sound "${name}". Bundled: ${Object.keys(kinds).join(', ')}.`)
     const data = decode(e.file), m = mono(data), w = 240, rms = []; for (let i = 0; i + w <= m.length; i += w) { let q = 0; for (let k = 0; k < w; k++) q += m[i + k] ** 2; rms.push(Math.sqrt(q / w)) }
     const top = Math.max(...rms), peak = rms.indexOf(top) * w, first = rms.findIndex(v => v > top * .25) * w
-    return {data, anchor: (e.on ?? (peak - first > .1 * SR ? 'peak' : 'start')) === 'peak' ? peak : first}
+    return {data, trim: e.trim ?? 0, anchor: (e.on ?? (peak - first > .1 * SR ? 'peak' : 'start')) === 'peak' ? peak : first}
   })()
   const usual = song ? middle(Array.from({length: 40}, (_, i) => sum(bands(plain, Math.floor(i / 40 * Math.max(1, plain.length - N)))))) : 1e4
   for (const c of cues) {
@@ -68,7 +68,8 @@ export function mix({film, plan, cues, song, folder, out, log = () => {}}) {
       return {from, frames, d, over: fx.reduce((a, v, i) => a + v / all * (dB(v) - dB(below[i])), 0), whole: dB(all) - dB(sum(below))}
     })
     // Four decibels above the music in the effect's own octaves, never louder than the music as a whole, and no click may hit the limiter.
-    const top = Math.max(1e-6, ...each.map(x => x.d.reduce((a, v) => Math.max(a, Math.abs(v)), 0))), gain = amp(Math.min((c.over ?? 4) - middle(each.map(x => x.over)), -1 - middle(each.map(x => x.whole)), -4 - 20 * Math.log10(top)))
+    // "trim" is what a listener took off again: noise-like swooshes and rattles draw more attention than their level says.
+    const top = Math.max(1e-6, ...each.map(x => x.d.reduce((a, v) => Math.max(a, Math.abs(v)), 0))), gain = amp(Math.min((c.over ?? 4) + e.trim - middle(each.map(x => x.over)), -1 - middle(each.map(x => x.whole)), -4 - 20 * Math.log10(top)))
     for (const {from, frames, d} of each) for (let i = 0; i < frames; i++) { const k = 2 * (from + i); if (k >= 0 && k < made.length) { made[k] += d[2 * i] * gain; made[k + 1] += d[2 * i + 1] * gain } }
   }
   const soft = Math.round(Math.min(2.6, plan.seconds / 4) * SR); for (let i = 0; i < soft; i++) { const k = Math.sin(i / soft * Math.PI / 2); made[2 * (total - 1 - i)] *= k; made[2 * (total - 1 - i) + 1] *= k }

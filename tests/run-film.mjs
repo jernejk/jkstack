@@ -95,6 +95,10 @@ describe('the draft', {skip: !FF && 'needs ffmpeg'}, () => {
     const g = json(join(live, 'film/film.json')); assert.equal(g.asOf, at(140)); assert.equal(g.scenes.find(s => s.type === 'road').low, 10); assert.deepEqual(g.scenes[0].say, ['My *own* words'])
     assert.deepEqual(g.scenes.find(s => s.type === 'road').lanes.map(l => l.name), ['The box', 'Second language'], 'names stay, new lanes come in, what was taken out stays out')
   })
+  test('the clock agrees with the words', () => {
+    const live = join(tmp, 'later'); record(live); const p = join(live, 'live/front.json'), d = json(p); d.calls[1].did = 'The box stays above the keyboard, 20 minutes later.'; writeFileSync(p, JSON.stringify(d)); film(['new', live])
+    assert.equal(json(join(live, 'film/film.json')).scenes.find(s => s.from === 'y2').until, new Date(at(80)).toISOString())
+  })
   test('a folder that is no run says what to do', () => { const r = film(['new', tmp], {ok: false}); assert.equal(r.status, 1); assert.match(r.stderr, /not a run folder/); assert.ok(!r.stderr.includes('at record')) })
 })
 
@@ -118,9 +122,15 @@ describe('the checks', () => {
 
 describe('what is bundled', () => {
   test('sounds are CC0 recordings with a source', () => { const s = json(join(SKILL, 'assets/sounds/sounds.json')), credits = readFileSync(join(SKILL, 'assets/CREDITS.md'), 'utf8'); for (const [k, v] of Object.entries(s)) { assert.ok(existsSync(join(SKILL, 'assets/sounds', v.file)), k); assert.equal(v.licence, 'CC0'); for (const f of v.from) assert.ok(credits.includes(f.page), `${k}: ${f.page}`) } assert.equal(readdirSync(join(SKILL, 'assets/sounds')).length, Object.keys(s).length + 1) })
+  test('a sound that a listener found too much is turned down', () => { const s = json(join(SKILL, 'assets/sounds/sounds.json')); for (const k of ['confirm', 'whoosh-big', 'shutter']) assert.ok(s[k].trim < 0, k); for (const k of Object.keys(s)) assert.ok((s[k].trim ?? 0) <= 0 && (s[k].trim ?? 0) > -15, k) })
   test('every automatic sound exists', () => { const s = json(join(SKILL, 'assets/sounds/sounds.json')), used = [...readFileSync(join(SKILL, 'scripts/engine/plan.mjs'), 'utf8').matchAll(/put\((?:[^'()]*\? )?'([\w-]+)'(?: : '([\w-]+)')?/g)].flatMap(m => [m[1], m[2]]).filter(Boolean); assert.ok(used.length > 10); for (const u of used) assert.ok(s[u], u) })
   test('music has a beat grid that goes forward', () => { for (const k of ['drive', 'warm']) { const m = music({music: k}); assert.ok(existsSync(m.file)); m.grid.forEach((g, i, all) => i && assert.ok(g[0] > all[i - 1][0] && g[1] > all[i - 1][1])) } })
   test('fonts come with their licence', () => { for (const f of ['Bricolage-Grotesque', 'JetBrains-Mono']) assert.match(readFileSync(join(SKILL, `assets/fonts/OFL-${f}.txt`), 'utf8'), /SIL Open Font License/i) })
+  test('a clip that was made again is measured again', {skip: !FF && 'needs ffmpeg'}, async () => {
+    const {gather} = await engine('draft.mjs'), f = join(tmp, 'again'), clip = d => make(join(f, 'page.mp4'), '-f', 'lavfi', '-i', `color=c=blue:s=64x36:r=30:d=${d}`, '-pix_fmt', 'yuv420p'), film = {scenes: [{type: 'show', media: 'page.mp4'}]}; mkdirSync(f)
+    clip(1); const one = gather(film, f, null, {}); assert.equal(one.table['page.mp4'].sec, 1); assert.deepEqual(gather(film, f, null, one.table).table, one.table)
+    clip(2); assert.equal(gather(film, f, null, one.table).table['page.mp4'].sec, 2)
+  })
   test('finds the beat of a song', {skip: !FF && 'needs ffmpeg'}, () => { const f = join(tmp, 'clicks.wav'); make(f, '-f', 'lavfi', '-i', "aevalsrc='0.8*sin(2*PI*90*t)*exp(-30*mod(t,0.5))+0.3*random(0)*exp(-90*mod(t,0.5))':d=24:s=48000"); const b = beats(f), [p, q] = [b.grid[1], b.grid.at(-1)], pace = (q[1] - p[1]) / (q[0] - p[0]); assert.ok(Math.abs(pace - .5) < .005, `a beat every ${pace} s`) })
 })
 
@@ -130,6 +140,11 @@ describe('the pictures', {skip: !(FF && CHROME) && 'needs ffmpeg and a Chrome'},
   test('a wipe shows the old picture, then the new one', () => {
     const f = join(tmp, 'wipe'); mkdirSync(f); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', music: false, look: {frame: 'full'}, scenes: [{type: 'wipe', before: 'a001', after: 'a002', labels: ['', ''], beats: 12}]})); film(['still', f, '--at', '0.5,5.5', '--scale', '0.25'])
     const [a, b] = ['0.50', '5.50'].map(t => mean(join(f, `out/still-${t}.jpg`))); assert.ok(a[2] > a[0] + 20, `blue first: ${a}`); assert.ok(b[0] > b[2] + 40, `orange after: ${b}`)
+  })
+  test('half way the old picture is on the left and the new one on the right', () => {
+    const f = join(tmp, 'halfway'); mkdirSync(f); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', music: false, look: {frame: 'full'}, scenes: [{type: 'wipe', before: 'a001', after: 'a002', labels: ['', ''], beats: 12, at: {turn: [2]}}]})); film(['still', f, '--at', '1.75', '--scale', '0.25'])
+    const side = x => { const d = ff(['-v', 'error', '-i', join(f, 'out/still-1.75.jpg'), '-vf', `crop=iw/4:ih:${x}:0,scale=1:1`, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], {raw: true}); return [...d] }, l = side('0'), r = side('iw*3/4')
+    assert.ok(l[2] > l[0], `blue on the left: ${l}`); assert.ok(r[0] > r[2] + 40, `orange on the right: ${r}`)
   })
   test('a ring darkens what it does not mean', () => {
     const f = join(tmp, 'ring'), draw = spot => { mkdirSync(f, {recursive: true}); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', music: false, look: {frame: 'full'}, scenes: [{type: 'show', media: {id: 'a002', ...(spot ? {spot} : {})}, beats: 12}]})); film(['still', f, '--at', '3', '--scale', '0.25']); return mean(join(f, 'out/still-3.00.jpg')) }
@@ -143,10 +158,18 @@ describe('the pictures', {skip: !(FF && CHROME) && 'needs ffmpeg and a Chrome'},
     const f = join(tmp, 'own'), code = /```js\n([\s\S]*?)```/.exec(readFileSync(join(SKILL, 'references/own-scenes.md'), 'utf8'))[1], line = JSON.parse(/^\/\/ (\{.*\})$/m.exec(code)[1]); mkdirSync(f); writeFileSync(join(f, 'scenes.mjs'), code); writeFileSync(join(f, 'film.json'), JSON.stringify({from: null, own: 'scenes.mjs', scenes: [line]})); film(['still', f, '--at', '1.5', '--scale', '0.25']); assert.ok(statSync(join(f, 'out/still-1.50.jpg')).size > 3000)
     writeFileSync(join(f, 'scenes.mjs'), 'export function throw_() { nothing() }\nexport {throw_ as throw}'); const r = film(['still', f, '--at', '1'], {ok: false}); assert.equal(r.status, 1); assert.match(r.stderr, /scene 1 \(throw\).*nothing is not defined/)
   })
+  test('the tile in the guide draws a built-in scene', () => {
+    const f = join(tmp, 'tile'), code = [...readFileSync(join(SKILL, 'references/own-scenes.md'), 'utf8').matchAll(/```js\n([\s\S]*?)```/g)][1][1]; mkdirSync(f)
+    writeFileSync(join(f, 'scenes.mjs'), code + `export async function both(g, s, t) { g.fill('#000000'); if (s.on) await tile(g, {type: 'count', items: [{label: 'tests', from: 3, to: 9}], say: 'More tests'}, t, {x: 60, y: 60, w: 960, h: 540}) }`)
+    const size = on => { writeFileSync(join(f, 'film.json'), JSON.stringify({from: null, own: 'scenes.mjs', scenes: [{type: 'both', on, beats: 8}]})); film(['still', f, '--at', '3', '--scale', '0.25']); return statSync(join(f, 'out/still-3.00.jpg')).size }; assert.ok(size(true) > 3 * size(false))
+  })
   test('the whole film: picture, sound, poster and its own checks', () => {
     const f = join(tmp, 'whole'); mkdirSync(f); writeFileSync(join(f, 'film.json'), JSON.stringify({from: '../run', title: 'Quickfind', music: 'drive', scenes: [{type: 'open', media: 'a004', title: 'Quickfind', say: 'Search answers *while you type*'}, {type: 'listen', after: 'a005', say: 'One bell'}, {type: 'count', items: [{label: 'Time to answer', from: 820, to: 140, unit: 'ms'}], say: '*Six times* faster'}, {type: 'end', media: 'a002', title: 'Quickfind', url: 'example.com'}]}))
     const r = film(['render', f, '--fps', '15', '--crf', '30']), m = probe(join(f, 'out/film.mp4')); assert.equal(m.w, 1920); assert.ok(m.sound); assert.ok(m.sec > 12 && m.sec < 30, m.sec + ' s'); assert.match(r.stdout, /ok    sound at -1[34]\.\d LUFS/); assert.match(r.stdout, /ok    loudest peak/); assert.match(r.stdout, /no black stretch/); assert.ok(existsSync(join(f, 'out/film.jpg')))
     const tags = ff(['-v', 'error', '-show_entries', 'format_tags:stream_tags', '-of', 'json', join(f, 'out/film.mp4')], {bin: process.env.FFPROBE || 'ffprobe'}); assert.ok(!tags.includes(tmp), 'no path of this machine in the file')
+    // A new mix goes into the finished film without touching a picture.
+    const sums = () => ff(['-v', 'error', '-i', join(f, 'out/film.mp4'), '-map', '0:v', '-c', 'copy', '-f', 'md5', '-']), before = sums(), d = json(join(f, 'film.json')); d.scenes[2].sounds = [{play: 'thud', beat: 1}]; writeFileSync(join(f, 'film.json'), JSON.stringify(d))
+    const again = film(['sound', f, '--into']); assert.match(again.stdout, /ok    sound at -1[34]\.\d LUFS/); assert.equal(sums(), before); assert.ok(!existsSync(join(f, 'out/film.next.mp4')))
   })
 })
 void DRAWN

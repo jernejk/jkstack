@@ -1,6 +1,6 @@
 // Drafts a whole film from a run folder of the live-timeline skill, without a model: the page's blocks are already findings, its calls
 // already say what the owner's words changed, and the recorder already has the time left. What comes out is film.json, for an agent to edit.
-import {constants, copyFileSync, existsSync, mkdirSync} from 'node:fs'
+import {constants, copyFileSync, existsSync, mkdirSync, statSync} from 'node:fs'
 import {basename, extname, isAbsolute, join, relative, resolve} from 'node:path'
 import {createHash} from 'node:crypto'
 import {ff, load, probe, Stop} from './tools.mjs'
@@ -85,7 +85,9 @@ export function draft(r, {kind, title} = {}) {
   const rank = c => (odd(c.after) ? -1.5 : 0) + ({further: 4, new: 3, fixed: 3, kept: 2, waiting: 1}[c.pushed] ?? 0) + (r.media[c.before] && r.media[c.after] ? 4 : r.media[c.after] || r.media[c.proof] ? 2 : 0)
   const calls = (front.calls ?? []).filter(c => c.said && c.did && rank(c) > 2).sort((a, b) => rank(b) - rank(a)).slice(0, so ? 4 : 4).sort((a, b) => Date.parse(you[a.id.split('.')[0]] ?? 0) - Date.parse(you[b.id.split('.')[0]] ?? 0)), used = new Set()
   const asks = calls.map(c => { const when = you[c.id.split('.')[0]], asked = {text: quote(c.said), who: r.owner, ...(when ? {at: when} : {})}, both = r.media[c.before] && r.media[c.after], one = c.after ?? c.proof, seen = r.media[one] && [r.media[one].made, r.media[one].t].map(x => x ? Date.parse(x) : NaN).find(x => x > Date.parse(when) + 300000 && x <= Date.parse(pulse.run?.end ?? pulse.run?.last ?? at)); [c.before, c.after, c.proof].forEach(x => x && used.add(x))
-    return {from: c.id, ...(both ? {type: 'wipe', before: c.before, after: c.after} : r.media[one] && r.media[one].kind !== 'audio' ? {type: 'show', media: clip(one)} : {type: 'words'}), asked, say: say(c.did, 12), ...(when && !so ? {when, ...(seen ? {until: new Date(seen).toISOString()} : {})} : {})} })
+    // When the words say "16 minutes later", the clock above them must arrive at that minute.
+    const told = when && /(\d+)\s*(min\w*|h\w*)\s+later/i.exec(c.did), till = told ? Date.parse(when) + told[1] * (/^m/i.test(told[2]) ? 6e4 : 36e5) : seen
+    return {from: c.id, ...(both ? {type: 'wipe', before: c.before, after: c.after} : r.media[one] && r.media[one].kind !== 'audio' ? {type: 'show', media: clip(one)} : {type: 'words'}), asked, say: say(c.did, 12), ...(when && !so ? {when, ...(till ? {until: new Date(till).toISOString()} : {})} : {})} })
   const blocks = (front.blocks ?? []).map((b, i) => ({b, i, s: fromBlock(b, r)})).filter(x => x.s && !(x.s.type === 'wipe' && used.has(x.s.after)) && !(x.s.type === 'show' && list(x.s.media).every(m => used.has(m.id ?? m) || list(x.s.media).length > 1 && used.has(list(x.s.media)[0])))), last = blocks.find(x => x.b.type === 'open'), seen = {}
   const picked = blocks.filter(x => x !== last).sort((a, b) => WORTH[b.s.type] - WORTH[a.s.type]).filter(x => (seen[x.s.type] = (seen[x.s.type] ?? 0) + 1) <= 2).slice(0, so ? 3 : 6).sort((a, b) => a.i - b.i)
   // A film that only quotes or only charts gets dull: the two kinds of scene take turns.
@@ -123,14 +125,16 @@ export function gather(film, folder, r, known = {}) {
   const uses = [...(film.scenes ?? []).filter(s => !s.off).flatMap(s => [...mediaOf(s), ...(s.hear && s.hear !== true ? [typeof s.hear === 'string' ? {id: s.hear} : s.hear] : [])]), ...(film.hero ? [typeof film.hero === 'string' ? {id: film.hero} : film.hero] : [])]
   const heard = new Set((film.scenes ?? []).filter(s => s.type === 'listen' && !s.off).flatMap(s => mediaOf(s).map(m => m.id)))
   for (const id of new Set(uses.map(u => u.id))) {
-    const old = known[id]; if (old && existsSync(join(folder, old.file)) && (old.wave || !heard.has(id))) { table[id] = {...old, caption: r?.media[id]?.caption ?? old.caption}; continue }
-    const m = r?.media[id], path = m?.path ?? [isAbsolute(id) ? id : null, join(folder, id), r && join(r.run, id)].filter(Boolean).find(existsSync); if (!path || !existsSync(path)) { wrong.push(`no picture, clip or sound "${id}"${r ? ' in the run: python3 live/vault.py lists them' : ''}`); continue }
+    const m = r?.media[id], path = m?.path ?? [isAbsolute(id) ? id : null, join(folder, id), r && join(r.run, id)].filter(Boolean).find(existsSync), there = path && existsSync(path) ? statSync(path) : null, seen = there && {bytes: there.size, at: Math.round(there.mtimeMs)}
+    // What is known about a file holds until the file changes. When the run has moved away, the copy in this folder is enough.
+    const old = known[id]; if (old && existsSync(join(folder, old.file)) && (old.wave || !heard.has(id)) && (!seen || (old.bytes === seen.bytes && old.at === seen.at))) { table[id] = {...old, ...(m?.caption ? {caption: m.caption} : {})}; continue }
+    if (!seen) { wrong.push(`no picture, clip or sound "${id}"${r ? ' in the run: python3 live/vault.py lists them' : ''}`); continue }
     let info; try { info = probe(path) } catch { wrong.push(`${id}: cannot be read`); continue }
     const inside = !relative(resolve(folder), resolve(path)).startsWith('..'), odd = info.kind === 'image' && (!/\.(png|jpe?g|webp|avif)$/i.test(path) || info.w > 4096 || info.h > 8192), name = m ? id : createHash('sha1').update(resolve(path)).digest('hex').slice(0, 8) + '-' + basename(path, extname(path)).replace(/[^\w-]+/g, '-').slice(0, 40)
     let file = inside && !odd ? relative(resolve(folder), resolve(path)) : 'media/' + name + (odd ? '.png' : extname(path).toLowerCase())
     if (odd) { ff(['-v', 'error', '-y', '-i', path, '-frames:v', '1', '-vf', "scale='min(3840,iw)':-2", join(folder, file)]); info = probe(join(folder, file)) } else if (!inside) copyFileSync(path, join(folder, file), constants.COPYFILE_FICLONE)
     if (info.kind === 'audio' || (info.sound && heard.has(id))) info.wave = shape(join(folder, file), info.sec)
-    table[id] = {file: file.split('\\').join('/'), ...info, ...(m?.caption ? {caption: m.caption} : {})}
+    table[id] = {file: file.split('\\').join('/'), ...info, ...seen, ...(m?.caption ? {caption: m.caption} : {})}
   }
   return {table, wrong}
 }

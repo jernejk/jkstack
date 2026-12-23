@@ -26,7 +26,6 @@ Recordings from Freesound, published as CC0 by the people who uploaded them. The
 | `swish` | [Mouth-swoosh-01.wav](https://freesound.org/s/372520/) | newagesoup |
 | `whoosh`, `whoosh-quick`, `whoosh-big` | [MERCEDES passing fast.wav](https://freesound.org/s/241722/) | addiofbaddi |
 | `whoosh`, `whoosh-quick`, `whoosh-big` | [Woosh (stick swung in the air)](https://freesound.org/s/352719/) | Dalesome |
-| `wind` | [!rm_tree_wind.wav](https://freesound.org/s/238040/) | raremess |
 
 ## Fonts
 

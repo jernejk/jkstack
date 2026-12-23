@@ -53,6 +53,8 @@ FILM render <film folder>        # 1080p with poster, then it checks the finishe
 
 A render takes about as long as the film lasts. Wait for it in one call with a limit of five minutes.
 
+Only the sound is wrong? `FILM sound <film folder> --into` mixes again and puts it into the finished film in seconds.
+
 Every line that says `LOOK` is a question to answer: too fast to read, a number that is not in the record, a quote the owner never wrote, an open point the film leaves out, unmerged work without a label, a private word, silence, a black stretch. Fix it or be able to say why it is right.
 
 - **Private words:** put names, clients and places that must not appear into a file, one per line, and add `--words FILE`. The script only finds text. Look at the pictures yourself, corners too: a screenshot can hold a name.

@@ -34,7 +34,7 @@ One file describes the film. Times come from the words and the music, so you har
 | `seconds`, `beats` | Overrule the length. `at` overrules single moments, in beats from the scene's start: `{"turn": [6]}` |
 | `back` | Another picture for the backdrop of a drawn scene |
 | `hear` | `true` plays the sound of the scene's clip and lowers the music; or the id of a recording |
-| `sounds` | Instead of the automatic ones: `[{"play": "bell", "second": 1.5}]`. `[]` is silence |
+| `sounds` | Instead of the automatic ones: `[{"play": "bell", "second": 1.5, "over": 2}]`. `over` is how many decibels it stands above the music in its own octaves; 4 without it. One sound for each turn is enough: a listener called a stretch with five in eight seconds tiring. `[]` is silence |
 | `from` | Where the draft took it from. Not shown |
 
 A **picture** is an id of the vault, a path, or an object: `{"id": "a109", "from": 4.5, "rate": 0.5, "stop": 9, "focus": [0.3, 0.6], "zoom": 1.8, "frame": "phone"}`. `from` and `stop` are seconds of the clip; after `stop` its last picture stays. `focus` is the point that stays in view, from 0 to 1. With `zoom` the whole picture shows first, then the detail. `frame` is `full`, `card` or `phone`; without it the shape of the picture decides.

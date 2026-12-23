@@ -138,7 +138,7 @@ export function cues(p, film) {
     if (s.type === 'code') put('typing', m.turn[0], {keep: 1.3, over: 1})
     if (s.type === 'flow') put('whoosh-quick', m.run[0] + .4, {over: 1})
     if (s.type === 'list') m.steps.forEach((t, i) => put(s.stamp ? 'thud' : 'click', t + .08, {over: s.stamp ? 1 : 3}))
-    if (s.type === 'road') { put('wind', m.fog[0] + .6, {keep: 1.8, over: 1}); put('pop-low', m.next[0] + .1, {every: .35, count: Math.min(4, s.next?.length || 1)}) }
+    if (s.type === 'road') { put('swish', m.fog[0] + .6, {over: 0}); put('pop-low', m.next[0] + .1, {every: .35, count: Math.min(4, s.next?.length || 1)}) }
     if (s.type === 'choices') { m.steps.forEach((t, i) => put(m.board && i ? 'swish' : 'click', t + (m.board && i ? 0 : .08), {over: 1})); if (m.board) put('swish', m.board[0], {over: 1}); if (s.options.some(o => o.pick)) put('confirm', m.pick[0] + .1) }
     if (s.type === 'end') put('whoosh-big', .25, {over: -3})
     const ring = [s.media, s.after, s.right].map(v => ref(list(v)[0])).find(r => r?.spot); if (ring) put('pencil', (s.type === 'wipe' ? m.turn[0] + (m.hold ? 1.1 + m.hold : .6) : m.cuts?.[0] ?? m.turn?.[0] ?? 0) + (ring.spotAt ?? .8), {over: 0})

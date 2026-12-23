@@ -48,6 +48,7 @@
  "pencil": {
   "file": "pencil.opus",
   "on": "start",
+  "trim": -3,
   "licence": "CC0",
   "from": [
    {
@@ -60,6 +61,7 @@
  "typing": {
   "file": "typing.opus",
   "on": "start",
+  "trim": -4,
   "licence": "CC0",
   "from": [
    {
@@ -96,6 +98,7 @@
  "confirm": {
   "file": "confirm.opus",
   "on": "start",
+  "trim": -2.5,
   "licence": "CC0",
   "from": [
    {
@@ -125,6 +128,7 @@
  "shutter": {
   "file": "shutter.opus",
   "on": "start",
+  "trim": -6,
   "licence": "CC0",
   "from": [
    {
@@ -136,6 +140,7 @@
  },
  "swish": {
   "file": "swish.opus",
+  "trim": -2,
   "licence": "CC0",
   "from": [
    {
@@ -147,6 +152,7 @@
  },
  "whoosh": {
   "file": "whoosh.opus",
+  "trim": -3.5,
   "licence": "CC0",
   "from": [
    {
@@ -163,6 +169,7 @@
  },
  "whoosh-quick": {
   "file": "whoosh-quick.opus",
+  "trim": -1.5,
   "licence": "CC0",
   "from": [
    {
@@ -179,6 +186,7 @@
  },
  "whoosh-big": {
   "file": "whoosh-big.opus",
+  "trim": -5,
   "licence": "CC0",
   "from": [
    {
@@ -190,17 +198,6 @@
     "title": "Woosh (stick swung in the air)",
     "by": "Dalesome",
     "page": "https://freesound.org/s/352719/"
-   }
-  ]
- },
- "wind": {
-  "file": "wind.opus",
-  "licence": "CC0",
-  "from": [
-   {
-    "title": "!rm_tree_wind.wav",
-    "by": "raremess",
-    "page": "https://freesound.org/s/238040/"
    }
   ]
  }

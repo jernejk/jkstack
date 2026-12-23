@@ -6,9 +6,11 @@ Set TIMELINE_EVIDENCE to a directory to save screenshots.
 """
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -439,6 +441,109 @@ def stage_edge_cases(browser, html, base):
     print("PASS Stage queued updates, reader anchor, shortcut scope, empty and chapterless runs, long text, replacements and units")
 
 
+def picture(path, shade, size=(320, 180)):
+    """A gradient as a PNG, so that two of them differ only in brightness."""
+    w, h = size
+    rows = b"".join(b"\0" + b"".join(bytes((min(255, shade + x * 90 // w), min(255, shade + y * 90 // h), shade)) for x in range(w)) for y in range(h))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+OWN_PAGE = """<!doctype html><p id="o"></p><script>let far = 'open'; try { parent.document.title } catch { far = 'closed' }
+document.getElementById('o').textContent = 'own page, parent ' + far</script>"""
+
+
+def composed(work, now):
+    """A run whose Overview was composed: a slider, three versions, a time limit and a page of its own."""
+    live = work / "live"
+    subprocess.run([sys.executable, str(ROOT / "skills/live-timeline/scripts/init.py"), str(work), "--title", "Warmer catalogue", "--owner", "Owner", "--tz", "UTC", "--no-t3"],
+                   check=True, capture_output=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    items = []
+    for n, shade in enumerate((30, 90, 150), 1):
+        picture(live / f"media/a00{n}.png", shade)
+        items.append({"id": f"a00{n}", "kind": "image", "src": f"live/media/a00{n}.png", "w": 320, "h": 180, "t": stamp(now - timedelta(minutes=40 - n * 10))})
+    (live / "media.json").write_text(json.dumps({"v": 1, "backedUp": 3, "items": items}))
+    (live / "front").mkdir(exist_ok=True)
+    (live / "front/own.html").write_text(OWN_PAGE)
+    front = {"v": 1, "asOf": stamp(now), "lenses": ["interface"], "hero": {"name": "Catalogue", "headline": "The shelves look warm now", "media": ["a003"]},
+             "outlook": {"phase": "building", "low": 30, "high": 90, "at": stamp(now), "why": "One helper is left.", "advice": "run",
+                         "options": {"run": {"get": "Every shelf."}, "box": {"minutes": 60, "get": "The first shelf."}, "wrap": {"get": "What works."}}},
+             "calls": [], "captions": {"a001": "Cold light", "a003": "Warm light"},
+             "blocks": [{"id": "look", "type": "compare", "title": "The same shelf", "before": "a001", "after": "a003", "labels": ["Public", "Beta"]},
+                        {"id": "steps", "type": "evolution", "title": "Three tries", "frames": [{"media": f"a00{n}", "label": f"Try {n}"} for n in (1, 2, 3)]},
+                        {"id": "own", "type": "html", "title": "A drawing of its own", "src": "live/front/own.html", "height": 160}]}
+    (live / "front.json").write_text(json.dumps(front))
+    return front
+
+
+def composed_page(browser, work):
+    """The composed Overview, live and as one exported file. Its parts answer mouse and keyboard, and news does not undo what the reader did."""
+    now = datetime.now(timezone.utc)
+    front, offline = composed(work, now), work.parent / "composed.html"
+    subprocess.run([sys.executable, str(work / "live/export.py"), str(offline)], check=True, capture_output=True)
+    edge = "getComputedStyle(document.querySelector('[data-cmp]')).getPropertyValue('--x').trim()"
+
+    def files(route):
+        name = urlsplit(route.request.url).path.lstrip("/") or "live-timeline.html"
+        if (work / name).is_file():
+            route.fulfill(path=work / name)
+        else:
+            route.fulfill(status=404, body="")
+
+    for how, width, scheme in [("live", 1280, "dark"), ("live", 390, "light"), ("file", 1280, "light"), ("file", 390, "dark")]:
+        what = f"{how} at {width}"
+        context = browser.new_context(viewport={"width": width, "height": 844}, color_scheme=scheme, offline=how == "file", reduced_motion="reduce")
+        page, errors, asked = context.new_page(), [], []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("request", lambda r: asked.append(r.url))
+        page.clock.install()
+        if how == "live":
+            page.route("**/*", files)
+        page.goto("https://timeline.test/" if how == "live" else offline.as_uri())
+        page.locator(".m-overview h1", has_text=front["hero"]["headline"]).wait_for()
+        # The slider moves the edge between the two pictures, also from the keyboard.
+        assert page.evaluate(edge) == "50%", what
+        slider = page.locator("[data-cmp] input")
+        slider.scroll_into_view_if_needed()
+        box = page.locator("[data-cmp]").bounding_box()
+        page.mouse.click(box["x"] + box["width"] * .2, box["y"] + box["height"] / 2)
+        there = float(page.evaluate(edge)[:-1])
+        assert 13 <= there <= 27, (what, there)
+        slider.press("ArrowRight")
+        assert float(page.evaluate(edge)[:-1]) == there + 1, what
+        # Every version can be opened, and the focus stays on its button.
+        big = page.locator(".ov-evo-m img")
+        first = big.get_attribute("src")
+        page.locator(".ov-film button", has_text="Try 2").click()
+        assert big.get_attribute("src") != first and page.locator(".ov-evo-t b").inner_text() == "Try 2", what
+        assert page.locator('.ov-film button[aria-pressed="true"]').evaluate("e => e === document.activeElement"), what
+        # The chosen time limit is in the message that gets copied.
+        page.locator(".ov-mins button", has_text="30 m").click()
+        assert "30 min" in page.locator('.ov-mins + [data-act="ov-copy"]').get_attribute("data-say"), what
+        # A page of its own runs its script and cannot reach the page around it.
+        own = page.locator("iframe.ov-own")
+        own.scroll_into_view_if_needed()
+        page.frame_locator("iframe.ov-own").locator("#o", has_text="own page, parent closed").wait_for(timeout=5000)
+        assert own.get_attribute("sandbox") == "allow-scripts", what
+        no_overflow(page, what)
+        if width == 390:
+            small = page.evaluate(SMALL)
+            assert not small, (what, small)
+        if how == "live":
+            kept, news = page.evaluate(edge), {**front, "hero": {**front["hero"], "headline": f"News at {width}"}}
+            (work / "live/front.json").write_text(json.dumps(news))
+            poll(page)
+            page.locator(".m-overview h1", has_text=f"News at {width}").wait_for()
+            assert page.evaluate(edge) == kept and page.locator(".ov-evo-t b").inner_text() == "Try 2", what
+            (work / "live/front.json").write_text(json.dumps(front))
+        else:
+            assert asked[0] == offline.as_uri() and all(u.startswith(("data:", "about:", "blob:")) for u in asked[1:]), (what, [u[:120] for u in asked])
+        assert not errors, (what, errors)
+        context.close()
+    print("PASS composed Overview: slider, versions, time limit and a sandboxed page, live and exported, at 1280 and 390")
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix="timeline-browser-") as tmp:
         work = Path(tmp) / "work"
@@ -469,6 +574,7 @@ def main():
             refresh_cases(browser, html, base)
             layout_cases(browser, html, base)
             insights(browser, html, demo_feed(base()))
+            composed_page(browser, work.parent / "composed")
             if os.environ.get("TIMELINE_EVIDENCE"):
                 capture(browser, html, demo_feed(base()), Path(os.environ["TIMELINE_EVIDENCE"]))
             standalone(browser, work, demo_feed(base()))

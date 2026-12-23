@@ -427,7 +427,9 @@ ${links.length > 3 ? `<nav class="ov-nav" aria-label="On this page">${links.map(
     const playing = $$('video,audio', B).some(v => !v.paused && !v.ended);
     if (playing || (S.box && S.box.open)) { S.stale = true; return; }
     const y = scrollY, open = $$('.ov-call details[open]', B).map(d => d.closest('.ov-call').id);
+    const slid = Object.fromEntries($$('[data-cmp]', B).map(e => [$('img', e).src, $('input', e).value])); // where the reader left each slider
     paintPage(html);
+    $$('[data-cmp]', B).forEach(e => { const v = slid[$('img', e).src], i = $('input', e); if (v != null) { i.value = v; i.dispatchEvent(new Event('input')); } });
     open.forEach(id => { const d = document.getElementById(id); if (d && $('details', d)) $('details', d).open = true; });
     $$('.ov-step', B).forEach(s => s.classList.add('in'));
     scrollTo(0, y);

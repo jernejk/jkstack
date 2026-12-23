@@ -73,27 +73,30 @@ export async function show(g, s, t) {
   if (s.tag) label(g, s.tag, {shape: 'full', top: p.top}, null, 'right', 'new')
   speech(g, p.side ? s : {...s, asked: null}, t, p)
 }
-// The same view twice: the new one is drawn over the old one, along a slanted line.
+// The same view twice: the new one is drawn over the old one, along a slanted line that comes from the right. So while both can be seen,
+// the old one is on the left, as in a pair and on the page's slider.
 export async function wipe(g, s, t) {
   const pairs = s.pairs ?? [s], m = s.marks; let i = 0; m.pairs.forEach((c, j) => { if (t >= c - 1e-6) i = j })
   const q = pairs[i], since = t - m.pairs[i], d = (m.pairs[i + 1] ?? s.d) - m.pairs[i], a = ref(q.before), b = ref(q.after), labels = q.labels ?? s.labels ?? ['Before', 'After']
-  const p = place(g, b, s), h0 = m.hold ?? 0, k = h0 ? .5 * inOut(part(t, m.turn[i], m.turn[i] + .55)) + .5 * inOut(part(t, m.turn[i] + .55 + h0, m.turn[i] + 1.1 + h0)) : inOut(part(t, m.turn[i], m.turn[i] + .6)), {ctx, T} = g, x0 = p.b.x, w = p.b.w, y0 = p.b.y, h = p.b.h, lean = h * .065, x = lerp(x0 - lean - 8, x0 + w + lean + 8, k)
+  const p = place(g, b, s), h0 = m.hold ?? 0, k = h0 ? .5 * inOut(part(t, m.turn[i], m.turn[i] + .55)) + .5 * inOut(part(t, m.turn[i] + .55 + h0, m.turn[i] + 1.1 + h0)) : inOut(part(t, m.turn[i], m.turn[i] + .6)), {ctx, T} = g, x0 = p.b.x, w = p.b.w, y0 = p.b.y, h = p.b.h, lean = h * .065, x = lerp(x0 + w + lean + 8, x0 - lean - 8, k)
   await under(g, s, p, t)
   // Both sides share one camera, so nothing but the change moves.
   const shape = {...p, shape: p.shape}
   if (k < 1) { const img = await g.shot(a, since); picture(g, {...a, focus: a.focus ?? b.focus, zoom: a.zoom ?? b.zoom}, img, shape, since, d) }
+  const uncovered = draw => { ctx.save(); ctx.beginPath(); ctx.moveTo(W, y0 - 40); ctx.lineTo(x + lean, y0 - 40); ctx.lineTo(x - lean, y0 + h + 60); ctx.lineTo(W, y0 + h + 60); ctx.closePath(); if (k < 1) ctx.clip(); draw(); ctx.restore() }
   if (k > 0) { const img = await g.shot(b, since), late = m.turn[i] - m.pairs[i] + (h0 ? 1.1 + h0 : .6)
-    ctx.save(); ctx.beginPath(); ctx.moveTo(0, y0 - 40); ctx.lineTo(x + lean, y0 - 40); ctx.lineTo(x - lean, y0 + h + 60); ctx.lineTo(0, y0 + h + 60); ctx.closePath(); if (k < 1) ctx.clip()
-    picture(g, b.spot ? {...b, spotAt: b.spotAt ?? late + .15} : b, img, shape, since, d); p.mark = shape.mark; ctx.restore() }
-  if (p.shape === 'full') { if (k < 1) { ctx.save(); ctx.beginPath(); ctx.moveTo(W, 0); ctx.lineTo(x + lean, 0); ctx.lineTo(x - lean, H); ctx.lineTo(W, H); ctx.closePath(); ctx.clip(); label(g, labels[0], p, p.b, 'right', 'old'); ctx.restore() }
-    // The new one's label travels with the line, so that it never lies on the old one's.
-    if (k > .02) g.fade(part(t, m.turn[i] + .1, m.turn[i] + .4), () => g.pill(labels[1], Math.min(W - 60, x - 50), p.top, {align: 'right', fill: T.accent, colour: T.onAccent, size: 52})) }
+    uncovered(() => { picture(g, b.spot ? {...b, spotAt: b.spotAt ?? late + .15} : b, img, shape, since, d); p.mark = shape.mark }) }
   // On a card or a phone both labels stand beside the line while it crosses, and in the middle before and after.
-  const beside = p.shape === 'full' ? null : () => { const cx = x0 + w / 2, y = y0 + h - (p.shape === 'phone' ? 34 : 38), wide = labels.map(l => g.width(l, 42) + 46), old = lerp(cx, x + 24 + wide[0] / 2, part(k, 0, .3)), young = lerp(x - 24 - wide[1] / 2, cx, part(k, .7, 1))
+  const beside = p.shape === 'full' ? null : () => { const cx = x0 + w / 2, y = y0 + h - (p.shape === 'phone' ? 34 : 38), wide = labels.map(l => g.width(l, 42) + 46), old = lerp(cx, x - 24 - wide[0] / 2, part(k, 0, .3)), young = lerp(x + 24 + wide[1] / 2, cx, part(k, .7, 1))
     g.pill(labels[0], old, y, {align: 'center', fill: alpha(T.ink, .86), colour: T.paper, size: 42, a: 1 - part(k, .7, .95)}); g.pill(labels[1], young, y, {align: 'center', size: 42, a: part(k, .05, .3)}) }
   if (k > 0 && k < 1) for (const [c, l] of [[alpha(T.accent, .35), 40], [T.accent, 14], ['#ffffff', 5]]) g.line([[x + lean, y0], [x - lean, y0 + h]], c, l, {cap: 'butt'})
   beside?.()
   speech(g, s, t, p)
+  // On a full picture the old one's label goes along in front of the line, and the new one's is uncovered where it stood.
+  if (p.shape === 'full') {
+    if (k > 0) uncovered(() => label(g, labels[1], p, p.b, 'right', 'new'))
+    if (k < 1 && labels[0]) g.fade(1 - part(k, .72, .9), () => g.pill(labels[0], Math.min(W - 60, x - lean - 34), p.top, {align: 'right', fill: alpha(T.ink, .86), colour: T.paper, size: 52}))
+  }
 }
 // Words alone: what was asked and what followed, or one sentence on black for the moment something broke.
 async function plain(g, s, t) {
@@ -346,7 +349,7 @@ export async function choices(g, s, t) {
       if (r0) { ctx.save(); ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, r); ctx.clip(); const q = ctx.createLinearGradient(0, b.y, 0, b.y + b.h); q.addColorStop(0, alpha(T.ink, .1 + .1 * k)); q.addColorStop(.42, alpha(T.ink, .16 + .3 * k)); q.addColorStop(1, alpha(T.ink, .95)); ctx.fillStyle = q; ctx.fillRect(b.x, b.y, b.w, b.h); ctx.restore() }
       if (k > 0) g.box(b.x, b.y, b.w, b.h, r, null, lit ? T.accent : alpha(T.line, k), lit ? 10 : 3)
       const pale = r0 ? T.paper : T.fg, warm = r0 ? T.glow : T.accent
-      if (k < .5) { const a = g.fit(o.title, {size: 150, least: 96, width: 1680, lines: 1}), l = o.line ? g.fit(o.line, {size: 84, least: 60, width: 1640, lines: 2, role: 'text', lead: 1.12}) : null, y = LOW - a.height - (l ? l.height + 26 : 0); g.fade(1 - k * 2, () => { g.words(a, X, y, {since: since - .05, align: 'left', fill: warm, edge: !!r0}); if (l) g.words(l, X, y + a.height + 26, {since: since - .35, align: 'left', fill: pale, edge: !!r0}) }) }
+      if (k < .5) { const a = g.fit(o.title, {size: 150, least: 96, width: 1680, lines: 1}), l = o.line ? g.fit(o.line, {size: 84, least: 60, width: 1640, lines: 2, role: 'text', lead: 1.12}) : null, y = LOW - a.height - (l ? l.height + 26 : 0); g.fade(1 - part(t, leave - .1, leave + .1), () => { g.words(a, X, y, {since: since - .05, align: 'left', fill: warm, edge: !!r0}); if (l) g.words(l, X, y + a.height + 26, {since: since - .35, align: 'left', fill: pale, edge: !!r0}) }) }
       else g.fade(k * 2 - 1, () => { const less = o.short ?? o.line, a = g.fit(o.title, {size: 84, least: 52, width: b.w - 88, lines: 1}), l0 = less ? g.fit(less, {size: 54, least: 42, width: b.w - 88, lines: 2, role: 'text', lead: 1.1}) : null, l = l0 && l0.rows.length <= 2 ? l0 : null, y = r0 ? b.y + b.h - 36 - a.height - (l ? l.height + 12 : 0) : b.y + (b.h - a.height - (l ? l.height + 12 : 0)) / 2; g.words(a, b.x + 44, y, {align: 'left', fill: lit || !any ? warm : pale, edge: false}); if (l) g.words(l, b.x + 44, y + a.height + 12, {align: 'left', fill: pale, edge: false}) })
       if (lit) g.pill(s.pickText ?? 'My advice', b.x + b.w - 28, b.y - 30, {align: 'right', size: 42, a: pick})
     }))

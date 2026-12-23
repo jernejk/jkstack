@@ -16,6 +16,8 @@ const HELP = `node film.mjs <command> <folder> [options]
   render <film folder> [--fps 30|60] [--out film.mp4]
                             the film, its poster, and a check of the finished file
   refresh <film folder>     a film about a running job: the newest times, lanes and range; your words and the names you gave to lanes stay
+  sound <film folder> [--into film.mp4]
+                            only the mix, to judge the levels; --into puts it into a finished film without drawing it again
   beats <song>              the beat grid of a song of your own, for "music" in film.json
   scenes                    the scene types
 
@@ -24,7 +26,7 @@ The folder of a film holds film.json (yours), media.json and media/ (copied from
 
 import {existsSync, mkdirSync, renameSync, writeFileSync} from 'node:fs'
 import {basename, join, resolve} from 'node:path'
-import {args, load, Stop} from './engine/tools.mjs'
+import {AAC, args, ff, load, Stop} from './engine/tools.mjs'
 import {cues, mediaOf, plan as timed, SCENES, DRAWN} from './engine/plan.mjs'
 import {ahead, draft, gather, record} from './engine/draft.mjs'
 import {beats, mix, music} from './engine/sound.mjs'
@@ -82,6 +84,11 @@ const commands = {
     const m = await movie(set, out, {fps, audio: sound(set), title: set.film.title, crf: Number(o.crf ?? 18), jobs, progress}); type(m.small)
     const poster = out.replace(/\.\w+$/, '') + '.jpg', at = Number(o.poster ?? set.film.poster ?? set.plan.scenes[0].t0 + set.plan.scenes[0].look.at(-1)); await stills({...set, quality: .9}, [at], () => poster)
     print(`\n${out}  (${m.pictures} pictures, drawn in ${m.took.toFixed(0)} s by ${m.workers} browser${m.workers > 1 ? 's' : ''})\n${poster}`); const more = report(file_(out, set.plan, {silent: set.film.music === false})); if (first + more) print(`\n${first + more} things to look at. Watch it once at full length before you hand it over.`)
+  },
+  sound() {
+    const set = open(resolve(target ?? '.')), file = sound(set); if (!file || !o.into) return file && print(file)
+    const film = resolve(o.into === true ? join(set.folder, 'out/film.mp4') : o.into), next = film.replace(/\.\w+$/, '') + '.next.mp4'; if (!existsSync(film)) throw new Stop(`no film ${film}`)
+    ff(['-v', 'error', '-y', '-i', film, '-i', file, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', ...AAC, '-shortest', '-map_metadata', '-1', '-metadata', `title=${set.film.title ?? ''}`, '-movflags', '+faststart', next]); renameSync(next, film); print(film); report(file_(film, set.plan, {silent: set.film.music === false}))
   },
   refresh() {
     const folder = resolve(target ?? '.'), file = join(folder, 'film.json'), film = load(file), r = record(film.from ? resolve(folder, film.from) : join(folder, '..')), a = ahead(r); if (!film.asOf) throw new Stop('only a film about a running job has times to refresh')
